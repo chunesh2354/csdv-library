@@ -73,7 +73,8 @@
       const { error } = await sb.auth.signInWithOtp({ email, options });
       if (error) {
         if (/signups? not allowed|not found/i.test(error.message)) throw new Error('This email is not a member yet. Choose Join and enter your invite code.');
-        if (/rate limit|security purposes/i.test(error.message)) throw new Error('Too many sign-in emails were requested. Wait a minute and try again.');
+        if (/security purposes/i.test(error.message)) throw new Error('A sign-in email was just sent to this address. Wait a minute before asking for another.');
+        if (/rate limit/i.test(error.message)) throw new Error('The library has sent as many sign-in emails as it can for now. Please try again in an hour.');
         if (/database error/i.test(error.message)) throw new Error('That invite code is not valid, or it has already been used.');
         throw new Error(error.message);
       }
