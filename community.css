@@ -147,3 +147,5 @@ html.locked body > :not(.gate) { visibility:hidden; }
 .alt .name { color:var(--mid); }
 .alt .name:hover { color:var(--ink); }
 .sheet input[type="password"] { width:100%; padding:7px 0; border:0; border-bottom:1.5px solid var(--ink); background:none; outline:none; border-radius:0; font-size:17px; }
+
+.sheet .links { display:flex; flex-wrap:wrap; gap:6px 24px; }

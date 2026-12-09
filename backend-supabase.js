@@ -14,6 +14,15 @@
   const ok = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
   const TOPICS = ['Ideas', 'Questions', 'Requests', 'Show your work'];
   const safeLink = v => { v = String(v || '').trim().slice(0, 200); if (!v) return ''; if (!/^https?:\/\//i.test(v)) v = 'https://' + v; if (!/^https?:\/\/[^\s\/]+\.[^\s]+$/i.test(v)) throw new Error('That link does not look like a web address.'); try { return new URL(v).href; } catch { throw new Error('That link does not look like a web address.'); } };
+  // Accepts a full LinkedIn address or just the profile name, and always stores a linkedin.com address.
+  const safeLinkedIn = v => {
+    v = String(v || '').trim().slice(0, 200); if (!v) return '';
+    if (/^[\w%-]{3,100}$/.test(v)) return 'https://www.linkedin.com/in/' + v;
+    if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
+    let u; try { u = new URL(v); } catch { throw new Error('That does not look like a LinkedIn address.'); }
+    if (!/(^|\.)linkedin\.com$/i.test(u.hostname) || u.pathname.length < 2) throw new Error('Enter your LinkedIn profile address, such as linkedin.com/in/yourname.');
+    return 'https://' + u.hostname + u.pathname.replace(/\/+$/, '');
+  };
   const MIN_PASSWORD = 8;
   const mail = v => { v = String(v || '').trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) throw new Error('That does not look like an email address.'); return v; };
   const friendly = m => /security purposes/i.test(m) ? 'An email was just sent to this address. Wait a minute before asking for another.'
@@ -22,7 +31,7 @@
   const uuid = id => String(id).replace(/^c:/, '');   // canvas ids carry a prefix so they never clash with built-in assets
 
   /* ---------- who is signed in ---------- */
-  let me = null;
+  let me = null, hasLinkedIn = false;
   const listeners = new Set();
   async function loadMe() {
     const { data: { session } } = await sb.auth.getSession();
@@ -30,8 +39,9 @@
     const { data } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
     me = data && !data.suspended ? {
       id: data.id, email: session.user.email, name: data.name, role: data.role, year: data.year, college: data.college,
-      moderator: data.is_moderator, admin: data.is_admin, bio: data.bio || '', link: data.link || '',
+      moderator: data.is_moderator, admin: data.is_admin, bio: data.bio || '', link: data.link || '', linkedin: data.linkedin || '',
     } : null;
+    hasLinkedIn = !!data && 'linkedin' in data;   // false until the database has the LinkedIn column
     return me;
   }
   let ready = loadMe();
@@ -130,13 +140,15 @@
     async signInGoogle() { ok(await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: here() } })); },
     async signOut() { await sb.auth.signOut(); },
 
-    async updateProfile({ name, role, year, college, bio, link }) {
+    async updateProfile({ name, role, year, college, bio, link, linkedin }) {
       const u = await need(), next = { name: clip(name ?? u.name, 60), role: role ?? u.role, college: clip(college ?? u.college, 80),
                                    bio: clip(bio ?? u.bio, 600), link: safeLink(link ?? u.link) };
       next.year = next.role === 'Architecture student' ? clip(year ?? u.year, 30) : '';
       if (!next.name) throw new Error('Give yourself a name.');
       if (!ROLES.includes(next.role)) throw new Error('Choose architect or student.');
       if (next.role === 'Architecture student' && (!next.college || !next.year)) throw new Error('Students: add your college and your year.');
+      if (hasLinkedIn) next.linkedin = safeLinkedIn(linkedin ?? u.linkedin);
+      else if (linkedin) throw new Error('LinkedIn links are not switched on yet. The administrator needs to run the latest database script.');
       ok(await sb.from('profiles').update(next).eq('id', u.id));
       await notify(); return me;
     },
@@ -196,10 +208,10 @@
     // ---- members and their intro boards ----
     async people() {
       await need();
-      const rows = ok(await sb.from('profiles').select('id, name, role, year, college, bio, link, created_at').eq('suspended', false).order('name'));
+      const rows = ok(await sb.from('profiles').select('*').eq('suspended', false).order('name'));
       const counts = {};
       for (const a of ok(await sb.from('assets').select('owner').eq('status', 'approved'))) counts[a.owner] = (counts[a.owner] || 0) + 1;
-      return rows.map(m => ({ id: m.id, name: m.name, role: m.role, year: m.year, college: m.college, bio: m.bio || '', link: m.link || '',
+      return rows.map(m => ({ id: m.id, name: m.name, role: m.role, year: m.year, college: m.college, bio: m.bio || '', link: m.link || '', linkedin: m.linkedin || '',
                               joined: Date.parse(m.created_at), uploads: counts[m.id] || 0 }));
     },
 

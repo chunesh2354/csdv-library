@@ -238,6 +238,7 @@
     const who = whoFields(u);
     const bio = el('textarea', { rows: 5, maxlength: 600, placeholder: 'What you work on, what you are interested in, what you would like help with.' }, u.bio || '');
     const link = el('input', { type: 'text', value: u.link || '', maxlength: 200, placeholder: 'yourportfolio.com', autocomplete: 'url' });
+    const linkedin = el('input', { type: 'text', value: (u.linkedin || '').replace(/^https?:\/\/(www\.)?/, ''), maxlength: 200, placeholder: 'linkedin.com/in/yourname', autocomplete: 'off' });
     const err = el('p', { class: 'error', role: 'alert' });
     let armed = false;
     const erase = el('button', { class: 'btn', onclick: () => { if (armed) return B.wipe(); armed = true; erase.textContent = 'Click again to erase everything'; } }, 'Erase preview data');
@@ -263,10 +264,11 @@
       })),
       el('h3', {}, 'Your intro board'),
       el('p', {}, 'This is what other members see when they open your name.'),
-      el('form', { onsubmit: async e => { e.preventDefault(); try { await B.updateProfile({ ...who.read(), bio: bio.value, link: link.value }); accountScreen('Saved.'); } catch (x) { fail(err, x); } } },
+      el('form', { onsubmit: async e => { e.preventDefault(); try { await B.updateProfile({ ...who.read(), bio: bio.value, link: link.value, linkedin: linkedin.value }); accountScreen('Saved.'); } catch (x) { fail(err, x); } } },
         who.nodes,
         el('label', { class: 'field wide' }, el('span', {}, 'Introduce yourself'), bio),
         el('label', { class: 'field' }, el('span', {}, 'Portfolio or website (optional)'), link),
+        el('label', { class: 'field' }, el('span', {}, 'LinkedIn (optional)'), linkedin),
         err, el('div', { class: 'row' }, el('button', { class: 'btn', type: 'submit' }, 'Save'), el('button', { class: 'btn', type: 'button', onclick: () => personScreen(u.id) }, 'See my intro board'))),
       el('h3', {}, 'Password'),
       el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => passwordScreen(false) }, 'Set or change my password')),
@@ -452,7 +454,9 @@
     openSheet(m.name,
       el('p', { class: 'quiet' }, [about(m), m.joined && `joined ${when(m.joined)}`].filter(Boolean).join(' · ')),
       m.bio ? el('p', { class: 'intro' }, m.bio) : el('p', { class: 'quiet' }, u && u.id === id ? 'You have not written an intro yet.' : `${m.name.split(' ')[0]} has not written an intro yet.`),
-      m.link && el('p', {}, el('a', { href: m.link, target: '_blank', rel: 'noopener noreferrer' }, m.link.replace(/^https?:\/\//, '').replace(/\/$/, ''))),
+      (m.link || m.linkedin) && el('p', { class: 'links' },
+        m.link && el('a', { href: m.link, target: '_blank', rel: 'noopener noreferrer' }, m.link.replace(/^https?:\/\//, '').replace(/\/$/, '')),
+        m.linkedin && el('a', { href: m.linkedin, target: '_blank', rel: 'noopener noreferrer' }, 'LinkedIn')),
       el('div', { class: 'row' },
         u && u.id === id && el('button', { class: 'btn solid', onclick: () => accountScreen() }, 'Edit my intro'),
         shared.length > 0 && el('button', { class: 'btn', onclick: () => { closeSheet(); L.setScope({ label: `shared by ${m.name}`, test: x => x.by === id }); } }, 'Show their assets on the canvas'),

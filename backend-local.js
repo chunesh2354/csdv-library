@@ -26,6 +26,15 @@
   const needAdmin = () => { const u = need(); if (!u.admin) throw new Error('Only the administrator can do that.'); return u; };
   const clip = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
   const need = () => { const u = me(); if (!u) throw new Error('Sign in first.'); return u; };
+  // Accepts a full LinkedIn address or just the profile name, and always stores a linkedin.com address.
+  const safeLinkedIn = v => {
+    v = String(v || '').trim().slice(0, 200); if (!v) return '';
+    if (/^[\w%-]{3,100}$/.test(v)) return 'https://www.linkedin.com/in/' + v;
+    if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
+    let u; try { u = new URL(v); } catch { throw new Error('That does not look like a LinkedIn address.'); }
+    if (!/(^|\.)linkedin\.com$/i.test(u.hostname) || u.pathname.length < 2) throw new Error('Enter your LinkedIn profile address, such as linkedin.com/in/yourname.');
+    return 'https://' + u.hostname + u.pathname.replace(/\/+$/, '');
+  };
   const MIN_PASSWORD = 8;
   const mail = v => { v = String(v || '').trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) throw new Error('That does not look like an email address.'); return v; };
   const find = email => Object.values(state.users).find(x => x.email === email);
@@ -122,8 +131,9 @@
     async signOut() { state.session = null; changed(); },
 
     roles: ROLES,
-    async updateProfile({ name, role, year, college, bio, link }) {
+    async updateProfile({ name, role, year, college, bio, link, linkedin }) {
       const u = need();
+      if (linkedin !== undefined) u.linkedin = safeLinkedIn(linkedin);
       if (bio !== undefined) u.bio = clip(bio, 600);
       if (link !== undefined) u.link = safeLink(link);
       if (name !== undefined) { name = clip(name, 60); if (!name) throw new Error('Give yourself a name.'); u.name = name; }
@@ -138,7 +148,7 @@
     async people() {
       need();
       return Object.values(state.users).filter(m => !m.suspended).map(m => ({
-        id: m.id, name: m.name, role: m.role || '', year: m.year || '', college: m.college || '', bio: m.bio || '', link: m.link || '',
+        id: m.id, name: m.name, role: m.role || '', year: m.year || '', college: m.college || '', bio: m.bio || '', link: m.link || '', linkedin: m.linkedin || '',
         joined: m.created || 0, uploads: state.assets.filter(a => a.owner === m.id && a.status === 'approved').length,
       })).sort((x, y) => x.name.localeCompare(y.name));
     },
