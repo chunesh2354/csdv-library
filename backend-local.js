@@ -9,10 +9,11 @@
   if (window.Backend) return;   // the real account service is connected
   const KEY = 'asset-community.v1';
   const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
-  const state = Object.assign({ users: {}, session: null, assets: [], favs: {}, invites: [], threads: [] }, load());
+  const state = Object.assign({ users: {}, session: null, assets: [], favs: {}, invites: [], threads: [], reports: [], featured: [], downloads: [], log: [],
+    settings: { siteName: 'Asset library', invitesEach: 10, maxUploadKb: 2048, signupsPaused: false, announcement: '' } }, load());
   const TOPICS = ['Ideas', 'Questions', 'Requests', 'Show your work'];
   const safeLink = v => { v = String(v || '').trim().slice(0, 200); if (!v) return ''; if (!/^https?:\/\//i.test(v)) v = 'https://' + v; if (!/^https?:\/\/[^\s\/]+\.[^\s]+$/i.test(v)) throw new Error('That link does not look like a web address.'); try { return new URL(v).href; } catch { throw new Error('That link does not look like a web address.'); } };
-  const INVITES_EACH = 10;
+  const INVITES_EACH = 10;   // the starting value; the live figure is state.settings.invitesEach
   // Lets the very first member in. On the live site the founder's account is created by hand instead.
   const FOUNDER_CODE = 'FOUNDER-PREVIEW';
   const newCode = () => { const abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', pick = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => abc[b % abc.length]).join(''); return pick(4) + '-' + pick(4); };
@@ -35,6 +36,16 @@
     if (!/(^|\.)linkedin\.com$/i.test(u.hostname) || u.pathname.length < 2) throw new Error('Enter your LinkedIn profile address, such as linkedin.com/in/yourname.');
     return 'https://' + u.hostname + u.pathname.replace(/\/+$/, '');
   };
+  // one place that decides what a valid set of site settings is
+  const cleanSettings = v => {
+    const n = (x, lo, hi, what) => { x = Math.round(Number(x)); if (!(x >= lo && x <= hi)) throw new Error(`${what} must be between ${lo} and ${hi}.`); return x; };
+    const siteName = clip(v.siteName, 40); if (!siteName) throw new Error('The site needs a name.');
+    return { siteName, invitesEach: n(v.invitesEach, 0, 100, 'Invites per new member'), maxUploadKb: n(v.maxUploadKb, 50, 2048, 'Upload size limit'),
+             signupsPaused: !!v.signupsPaused, announcement: clip(v.announcement, 300) };
+  };
+  const log = (action, detail = '') => { const u = me(); state.log.push({ at: Date.now(), actor: u ? u.id : null, action, detail: String(detail).slice(0, 400) }); };
+  const needReviewer = () => { const u = need(); if (!canReview(u)) throw new Error('Only reviewers can do that.'); return u; };
+  const nameOf = id => (state.users[id] || {}).name || 'Someone';
   const MIN_PASSWORD = 8;
   const mail = v => { v = String(v || '').trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) throw new Error('That does not look like an email address.'); return v; };
   const find = email => Object.values(state.users).find(x => x.email === email);
@@ -89,6 +100,7 @@
       if (!code) throw new Error('Enter your invite code.');
       const inv = state.invites.find(i => i.code === code), founder = code === FOUNDER_CODE;
       if (!founder) {
+        if (state.settings.signupsPaused) throw new Error('Joining is paused for now.');
         if (!inv) throw new Error('That invite code is not valid.');
         if (inv.usedBy) throw new Error('That invite code has already been used.');
       }
@@ -100,7 +112,7 @@
                   moderator: founder, admin: founder, suspended: false, invitedBy: inv ? inv.owner : null, created: Date.now(), pass: await scramble(email, password) };
       state.users[u.id] = u;
       if (inv) inv.usedBy = u.id;
-      for (let i = 0; i < INVITES_EACH; i++) state.invites.push({ code: newCode(), owner: u.id, usedBy: null });
+      for (let i = 0; i < state.settings.invitesEach; i++) state.invites.push({ code: newCode(), owner: u.id, usedBy: null });
       state.session = u.id; changed(); return {};
     },
 
@@ -159,13 +171,13 @@
       need();
       const nm = id => (state.users[id] || {}).name || 'Someone';
       return state.threads.map(t => ({ id: t.id, title: t.title, topic: t.topic, author: t.author, authorName: nm(t.author), created: t.created,
-        replies: t.posts.length, last: t.posts.length ? t.posts[t.posts.length - 1].created : t.created })).sort((x, y) => y.last - x.last);
+        replies: t.posts.length, pinned: !!t.pinned, last: t.posts.length ? t.posts[t.posts.length - 1].created : t.created })).sort((x, y) => y.last - x.last);
     },
     async thread(id) {
       need();
       const t = state.threads.find(x => x.id === id); if (!t) throw new Error('That discussion no longer exists.');
       const nm = i => (state.users[i] || {}).name || 'Someone';
-      return { id: t.id, title: t.title, topic: t.topic, body: t.body, author: t.author, authorName: nm(t.author), created: t.created,
+      return { id: t.id, title: t.title, topic: t.topic, body: t.body, author: t.author, authorName: nm(t.author), created: t.created, pinned: !!t.pinned,
                posts: t.posts.map(p => ({ ...p, authorName: nm(p.author) })) };
     },
     async postThread({ title, topic, body }) {
@@ -193,12 +205,70 @@
       t.posts = t.posts.filter(x => x !== p); changed();
     },
 
+    // ---- reports, featuring, pinning ----
+    async report({ kind, target, label, reason }) {
+      const u = need(); reason = clip(reason, 500); if (!reason) throw new Error('Say what is wrong, so a reviewer knows what to look for.');
+      if (!['asset', 'thread', 'reply'].includes(kind)) throw new Error('Unknown kind of report.');
+      state.reports.push({ id: uid('r_'), reporter: u.id, kind, target: String(target), label: clip(label, 200), reason, created: Date.now(), resolved: false });
+      changed();
+    },
+    async reports() { needReviewer(); return state.reports.filter(r => !r.resolved).map(r => ({ ...r, reporterName: nameOf(r.reporter) })).sort((x, y) => y.created - x.created); },
+    async resolveReport(id) { needReviewer(); const r = state.reports.find(x => x.id === id); if (r) { r.resolved = true; log('Resolved a report', r.label); changed(); } },
+
+    async featured() { need(); return [...state.featured]; },
+    async setFeatured(key, on) {
+      needReviewer(); const set = new Set(state.featured); on ? set.add(key) : set.delete(key);
+      state.featured = [...set]; log(on ? 'Featured an asset' : 'Stopped featuring an asset', key); changed();
+    },
+    async pinThread(id, on) {
+      needReviewer(); const t = state.threads.find(x => x.id === id); if (!t) throw new Error('That discussion no longer exists.');
+      t.pinned = !!on; log(on ? 'Pinned a discussion' : 'Unpinned a discussion', t.title); changed();
+    },
+
+    // ---- settings, downloads ----
+    async publicSettings() { return { siteName: state.settings.siteName, signupsPaused: state.settings.signupsPaused }; },
+    async settings() { need(); return { ...state.settings }; },
+    async saveSettings(v) { needAdmin(); state.settings = cleanSettings(v); log('Changed site settings'); changed(); },
+    async logDownload(keys) { const u = need(); for (const k of keys) state.downloads.push({ member: u.id, key: k, at: Date.now() }); save(); },
+
     // ---- administrator only ----
+    async stats() {
+      needAdmin();
+      const now = Date.now(), win = (list, at) => ({ d7: list.filter(x => now - at(x) < 7 * 864e5).length, d30: list.filter(x => now - at(x) < 30 * 864e5).length, all: list.length });
+      const counts = {}; for (const d of state.downloads) counts[d.key] = (counts[d.key] || 0) + 1;
+      const posts = state.threads.flatMap(t => [t.created, ...t.posts.map(p => p.created)]);
+      return { members: win(Object.values(state.users), u => u.created || 0), uploads: win(state.assets, a => a.created), downloads: win(state.downloads, d => d.at), posts: win(posts, x => x),
+               top: Object.entries(counts).map(([key, n]) => ({ key, n })).sort((x, y) => y.n - x.n).slice(0, 10) };
+    },
+    async activity() { needReviewer(); return state.log.slice(-100).reverse().map(l => ({ ...l, actorName: l.actor ? nameOf(l.actor) : 'Someone' })); },
+    async editMember(id, { name, role, year, college }) {
+      needAdmin(); const m = state.users[id]; if (!m) throw new Error('That member no longer exists.');
+      name = clip(name, 60); if (!name) throw new Error('A member needs a name.');
+      if (!ROLES.includes(role)) throw new Error('Choose architect or student.');
+      m.name = name; m.role = role; m.college = clip(college, 80); m.year = role === 'Architecture student' ? clip(year, 30) : '';
+      log('Edited a member', name); changed();
+    },
+    async revokeInvites(id) {
+      needAdmin(); const before = state.invites.length;
+      state.invites = state.invites.filter(i => !(i.owner === id && !i.usedBy));
+      const n = before - state.invites.length; log('Revoked unused invites', `${n} from ${nameOf(id)}`); changed(); return n;
+    },
+    async removeMember(id) {
+      const a = needAdmin(), m = state.users[id]; if (!m) return;
+      if (m.id === a.id) throw new Error('You cannot remove yourself.');
+      if (m.admin) throw new Error('An administrator cannot be removed here.');
+      for (const x of state.assets.filter(x => x.owner === id)) await idb('readwrite', s => s.delete(x.id));
+      state.assets = state.assets.filter(x => x.owner !== id);
+      state.threads = state.threads.filter(t => t.author !== id); for (const t of state.threads) t.posts = t.posts.filter(p => p.author !== id);
+      state.invites = state.invites.filter(i => !(i.owner === id && !i.usedBy)); for (const i of state.invites) if (i.usedBy === id) i.usedBy = null;
+      delete state.favs[id]; delete state.users[id];
+      log('Removed a member', m.name); changed();
+    },
     async members() {
       needAdmin();
       return Object.values(state.users).map(m => ({
         id: m.id, name: m.name, email: m.email, role: m.role || '', year: m.year || '', college: m.college || '',
-        joined: m.created || 0, invitedBy: m.invitedBy ? (state.users[m.invitedBy] || {}).name || '' : '',
+        joined: m.created || 0, invitedById: m.invitedBy || null, invitedBy: m.invitedBy ? (state.users[m.invitedBy] || {}).name || '' : '',
         uploads: state.assets.filter(a => a.owner === m.id).length,
         invitesUsed: state.invites.filter(i => i.owner === m.id && i.usedBy).length,
         invitesTotal: state.invites.filter(i => i.owner === m.id).length,
@@ -211,6 +281,7 @@
       if (moderator !== undefined) m.moderator = !!moderator;
       if (suspended !== undefined) { if (m.id === a.id) throw new Error('You cannot suspend yourself.'); m.suspended = !!suspended; }
       if (moreInvites) for (let i = 0; i < moreInvites; i++) state.invites.push({ code: newCode(), owner: m.id, usedBy: null });
+      log(moderator !== undefined ? (moderator ? 'Made a reviewer' : 'Removed a reviewer') : suspended !== undefined ? (suspended ? 'Suspended a member' : 'Restored a member') : 'Gave more invites', m.name);
       changed();
     },
 
@@ -220,7 +291,7 @@
       const out = [];
       for (const a of state.assets) {
         if (!(a.status === 'approved' || (u && (a.owner === u.id || canReview(u))))) continue;
-        out.push({ ...a, ownerName: (state.users[a.owner] || {}).name || 'Someone', url: await urlFor(a.id) });
+        out.push({ ...a, reason: a.reason || '', ownerName: (state.users[a.owner] || {}).name || 'Someone', url: await urlFor(a.id) });
       }
       return out;
     },
@@ -234,11 +305,24 @@
       state.assets.push(a); changed(); return a;
     },
 
-    async review(id, status) {
-      const u = need(); if (!canReview(u)) throw new Error('Only reviewers can do that.');
+    async review(id, status, reason) {
+      needReviewer();
       if (!['approved', 'rejected', 'pending'].includes(status)) throw new Error('Unknown status.');
       const a = state.assets.find(x => x.id === id); if (!a) throw new Error('That asset no longer exists.');
-      a.status = status; changed();
+      a.status = status; a.reason = status === 'rejected' ? clip(reason, 300) : '';
+      log(status === 'approved' ? 'Approved an upload' : status === 'rejected' ? 'Rejected an upload' : 'Returned an upload to the queue', a.name + (a.reason ? ': ' + a.reason : ''));
+      changed();
+    },
+    async editAsset(id, { name, cat }) {
+      needReviewer();
+      const a = state.assets.find(x => x.id === id); if (!a) throw new Error('That asset no longer exists.');
+      name = clip(name, 80); cat = clip(cat, 60); if (!name || !cat) throw new Error('Every asset needs a name and a category.');
+      a.name = name; a.cat = cat; changed();
+    },
+    async renameCategory(from, to) {
+      needReviewer(); to = clip(to, 60); if (!to) throw new Error('Give the category a name.');
+      let n = 0; for (const a of state.assets) if (a.cat === from) { a.cat = to; n++; }
+      log('Renamed a category', `${from} to ${to} (${n} assets)`); changed(); return n;
     },
 
     async remove(id) {

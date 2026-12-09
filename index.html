@@ -95,7 +95,7 @@
   @media (max-width:900px) { #modes { top:auto; bottom:22px; } #help, #map { display:none; } #tray { bottom:74px; max-width:calc(100vw - 30px); } }
   @media (prefers-reduced-motion:reduce) { .it, body, .L1, .L2, #index.show { transition:none; animation:none; } }
 </style>
-<link rel="stylesheet" href="community.css?v=15">
+<link rel="stylesheet" href="community.css?v=16">
 </head>
 <body>
 
@@ -110,7 +110,7 @@
   <h1>Asset library</h1>
   <div id="count"></div>
   <input id="q" type="search" placeholder="Just start typing to search" autocomplete="off" spellcheck="false" aria-label="Search assets">
-  <div id="social"><button id="open-people" title="Everyone in the community and their intro boards">Members</button><button id="open-discuss" title="Ideas, questions, requests and work in progress">Discuss</button></div>
+  <div id="social"><button id="open-people" title="Everyone in the community and their intro boards">Members</button><button id="open-discuss" title="Ideas, questions, requests and work in progress">Discuss</button><button id="open-featured" title="Assets picked out by the reviewers">Featured</button></div>
 </div>
 
 <div id="modes" class="bar" role="group" aria-label="Arrangement">
@@ -138,6 +138,8 @@
   <div id="info"></div>
   <button id="by" hidden title="Show everything this person has shared"></button>
   <button id="fav" title="Keep these in your favourites">Save</button>
+  <button id="feature" hidden title="Show this asset under Featured for every member">Feature</button>
+  <button id="report" hidden title="Tell the reviewers something is wrong with this asset">Report</button>
   <button id="copy" hidden title="Copy the SVG code, then paste straight into Illustrator">Copy SVG</button>
   <button id="dl">Download</button>
   <button id="clear" title="Clear selection (Esc)" aria-label="Clear selection">✕</button>
@@ -151,8 +153,8 @@
 <script src="config.js?v=12"></script>
 <script src="vendor/jszip.min.js"></script>
 <script src="vendor/supabase.js"></script>
-<script src="backend-supabase.js?v=15"></script>
-<script src="backend-local.js?v=15"></script>
+<script src="backend-supabase.js?v=16"></script>
+<script src="backend-local.js?v=16"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
@@ -441,14 +443,15 @@
   $('dl').onclick = async () => {
     const sel = [...selected].map(i => items[i]), btn = $('dl');
     try {
-      if (sel.length === 1) { save(await (await fetch(sel[0].file)).blob(), (sel[0].saveAs || sel[0].file).split('/').pop()); return; }
+      const downloaded = () => document.dispatchEvent(new CustomEvent('library:download', { detail: sel }));
+      if (sel.length === 1) { save(await (await fetch(sel[0].file)).blob(), (sel[0].saveAs || sel[0].file).split('/').pop()); downloaded(); return; }
       const zip = new JSZip(); let n = 0;
       for (const it of sel) {
         const r = await fetch(it.file); if (!r.ok) throw new Error(it.file);
         zip.file(it.saveAs || it.file.replace(/^assets\//, ''), await r.arrayBuffer());
         btn.textContent = `Packing ${++n} of ${sel.length}`;
       }
-      save(await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }), `assets-${sel.length}.zip`);
+      save(await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }), `assets-${sel.length}.zip`); downloaded();
     } catch (e) {
       alert('The download could not be prepared. If you opened this page as a file, serve the folder over http instead.\n\n' + e.message);
     } finally { tray(); }
@@ -623,6 +626,6 @@
   };
 })();
 </script>
-<script src="community.js?v=15"></script>
+<script src="community.js?v=16"></script>
 </body>
 </html>

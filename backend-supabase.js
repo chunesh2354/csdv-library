@@ -23,6 +23,15 @@
     if (!/(^|\.)linkedin\.com$/i.test(u.hostname) || u.pathname.length < 2) throw new Error('Enter your LinkedIn profile address, such as linkedin.com/in/yourname.');
     return 'https://' + u.hostname + u.pathname.replace(/\/+$/, '');
   };
+  // one place that decides what a valid set of site settings is
+  const cleanSettings = v => {
+    const n = (x, lo, hi, what) => { x = Math.round(Number(x)); if (!(x >= lo && x <= hi)) throw new Error(`${what} must be between ${lo} and ${hi}.`); return x; };
+    const siteName = clip(v.siteName, 40); if (!siteName) throw new Error('The site needs a name.');
+    return { siteName, invitesEach: n(v.invitesEach, 0, 100, 'Invites per new member'), maxUploadKb: n(v.maxUploadKb, 50, 2048, 'Upload size limit'),
+             signupsPaused: !!v.signupsPaused, announcement: clip(v.announcement, 300) };
+  };
+  // reviewers' and administrators' actions are recorded; a failed log entry never blocks the action itself
+  const log = (action, detail = '') => sb.from('admin_log').insert({ action, detail: clip(detail, 400) }).then(() => {}, () => {});
   const MIN_PASSWORD = 8;
   const mail = v => { v = String(v || '').trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) throw new Error('That does not look like an email address.'); return v; };
   const friendly = m => /security purposes/i.test(m) ? 'An email was just sent to this address. Wait a minute before asking for another.'
@@ -165,7 +174,7 @@
       const link = await linkFor(rows.map(r => r.path));
       return rows.map(r => ({
         id: 'c:' + r.id, owner: r.owner, ownerName: (r.by || {}).name || 'Someone', name: r.name, cat: r.category, status: r.status,
-        w: r.width, h: r.height, bytes: r.bytes, hue: r.hue, lum: r.lum, hex: r.hex, created: Date.parse(r.created_at), url: link(r.path),
+        w: r.width, h: r.height, bytes: r.bytes, hue: r.hue, lum: r.lum, hex: r.hex, created: Date.parse(r.created_at), url: link(r.path), reason: r.reject_reason || '',
       }));
     },
 
@@ -180,10 +189,25 @@
       await notify();
     },
 
-    async review(id, status) {
-      const u = await need();
-      ok(await sb.from('assets').update({ status, reviewed_by: u.id, reviewed_at: new Date().toISOString() }).eq('id', uuid(id)));
+    async review(id, status, reason) {
+      const u = await need(), change = { status, reviewed_by: u.id, reviewed_at: new Date().toISOString() };
+      const why = status === 'rejected' ? clip(reason, 300) : '';
+      let r = await sb.from('assets').update({ ...change, reject_reason: why }).eq('id', uuid(id)).select('name');
+      if (r.error && /reject_reason/.test(r.error.message)) r = await sb.from('assets').update(change).eq('id', uuid(id)).select('name');   // database not yet updated
+      const rows = ok(r);
+      log(status === 'approved' ? 'Approved an upload' : status === 'rejected' ? 'Rejected an upload' : 'Returned an upload to the queue', ((rows[0] || {}).name || '') + (why ? ': ' + why : ''));
       await notify();
+    },
+    async editAsset(id, { name, cat }) {
+      await need(); name = clip(name, 80); cat = clip(cat, 60);
+      if (!name || !cat) throw new Error('Every asset needs a name and a category.');
+      ok(await sb.from('assets').update({ name, category: cat }).eq('id', uuid(id)));
+      await notify();
+    },
+    async renameCategory(from, to) {
+      await need(); to = clip(to, 60); if (!to) throw new Error('Give the category a name.');
+      const rows = ok(await sb.from('assets').update({ category: to }).eq('category', from).select('id'));
+      log('Renamed a category', `${from} to ${to} (${rows.length} assets)`); await notify(); return rows.length;
     },
 
     async remove(id) {
@@ -219,8 +243,8 @@
     topics: TOPICS,
     async threads() {
       await need();
-      return ok(await sb.from('threads').select('id, title, topic, author, created_at, last_at, by:profiles!threads_author_fkey(name), replies(count)').order('last_at', { ascending: false }))
-        .map(t => ({ id: t.id, title: t.title, topic: t.topic, author: t.author, authorName: (t.by || {}).name || 'Someone',
+      return ok(await sb.from('threads').select('*, by:profiles!threads_author_fkey(name), replies(count)').order('last_at', { ascending: false }))
+        .map(t => ({ id: t.id, title: t.title, topic: t.topic, author: t.author, authorName: (t.by || {}).name || 'Someone', pinned: !!t.pinned,
                      created: Date.parse(t.created_at), last: Date.parse(t.last_at), replies: ((t.replies || [])[0] || {}).count || 0 }));
     },
     async thread(id) {
@@ -228,7 +252,7 @@
       const t = ok(await sb.from('threads').select('*, by:profiles!threads_author_fkey(name)').eq('id', id).maybeSingle());
       if (!t) throw new Error('That discussion no longer exists.');
       const posts = ok(await sb.from('replies').select('*, by:profiles!replies_author_fkey(name)').eq('thread', id).order('created_at'));
-      return { id: t.id, title: t.title, topic: t.topic, body: t.body, author: t.author, authorName: (t.by || {}).name || 'Someone', created: Date.parse(t.created_at),
+      return { id: t.id, title: t.title, topic: t.topic, body: t.body, author: t.author, authorName: (t.by || {}).name || 'Someone', created: Date.parse(t.created_at), pinned: !!t.pinned,
                posts: posts.map(p => ({ id: p.id, author: p.author, authorName: (p.by || {}).name || 'Someone', body: p.body, created: Date.parse(p.created_at) })) };
     },
     async postThread({ title, topic, body }) {
@@ -300,18 +324,83 @@
       return { total: files.length, uploaded: done.size, failed };
     },
 
+    // ---- reports, featuring, pinning ----
+    async report({ kind, target, label, reason }) {
+      await need(); reason = clip(reason, 500); if (!reason) throw new Error('Say what is wrong, so a reviewer knows what to look for.');
+      ok(await sb.from('reports').insert({ kind, target: String(target), label: clip(label, 200), reason }));
+    },
+    async reports() {
+      await need();
+      return ok(await sb.from('reports').select('*, by:profiles!reports_reporter_fkey(name)').is('resolved_at', null).order('created_at', { ascending: false }))
+        .map(r => ({ id: r.id, kind: r.kind, target: r.target, label: r.label, reason: r.reason, created: Date.parse(r.created_at), reporterName: (r.by || {}).name || 'Someone' }));
+    },
+    async resolveReport(id) {
+      const u = await need();
+      const rows = ok(await sb.from('reports').update({ resolved_at: new Date().toISOString(), resolved_by: u.id }).eq('id', id).select('label'));
+      log('Resolved a report', (rows[0] || {}).label || ''); await notify();
+    },
+    async featured() { await ready; if (!me) return []; const r = await sb.from('featured').select('asset_key'); return r.error ? [] : r.data.map(x => x.asset_key); },
+    async setFeatured(key, on) {
+      await need();
+      if (on) ok(await sb.from('featured').upsert({ asset_key: key }, { onConflict: 'asset_key', ignoreDuplicates: true }));
+      else ok(await sb.from('featured').delete().eq('asset_key', key));
+      log(on ? 'Featured an asset' : 'Stopped featuring an asset', key); await notify();
+    },
+    async pinThread(id, on) {
+      await need();
+      const rows = ok(await sb.from('threads').update({ pinned: !!on }).eq('id', id).select('title'));
+      log(on ? 'Pinned a discussion' : 'Unpinned a discussion', (rows[0] || {}).title || ''); await notify();
+    },
+
+    // ---- settings, downloads ----
+    async publicSettings() { const r = await sb.rpc('public_settings'); return r.error || !r.data ? {} : r.data; },
+    async settings() {
+      await need();
+      const s = Object.fromEntries(ok(await sb.from('settings').select('key, value')).map(r => [r.key, r.value]));
+      return { siteName: s.site_name ?? 'Asset library', invitesEach: s.invites_each ?? 10, maxUploadKb: s.max_upload_kb ?? 2048, signupsPaused: !!s.signups_paused, announcement: s.announcement ?? '' };
+    },
+    async saveSettings(v) {
+      await need(); const c = cleanSettings(v);
+      ok(await sb.rpc('admin_save_settings', { new_settings: { site_name: c.siteName, invites_each: c.invitesEach, max_upload_kb: c.maxUploadKb, signups_paused: c.signupsPaused, announcement: c.announcement } }));
+      await notify();
+    },
+    async logDownload(keys) { await ready; if (me && keys.length) await sb.from('downloads').insert(keys.slice(0, 500).map(asset_key => ({ asset_key }))); },
+
     // ---- administrator only (the database refuses these for anyone else) ----
+    async stats() { await need(); return ok(await sb.rpc('admin_stats')); },
+    async activity() {
+      await need();
+      return ok(await sb.from('admin_log').select('*, by:profiles!admin_log_actor_fkey(name)').order('at', { ascending: false }).limit(100))
+        .map(l => ({ at: Date.parse(l.at), action: l.action, detail: l.detail, actorName: (l.by || {}).name || 'Someone' }));
+    },
+    async editMember(id, { name, role, year, college }) {
+      await need(); name = clip(name, 60); if (!name) throw new Error('A member needs a name.');
+      if (!ROLES.includes(role)) throw new Error('Choose architect or student.');
+      if (role === 'Architecture student' && (!clip(college, 80) || !clip(year, 30))) throw new Error('Students need a college and a year.');
+      ok(await sb.rpc('admin_edit_member', { member: id, new_name: name, new_role: role, new_year: clip(year, 30), new_college: clip(college, 80) }));
+      await notify();
+    },
+    async revokeInvites(id) { await need(); const n = ok(await sb.rpc('admin_revoke_invites', { member: id })); await notify(); return n; },
+    // Removes their stored files first, then the account; the database clears everything else they made.
+    async removeMember(id) {
+      await need();
+      const paths = ok(await sb.from('assets').select('path').eq('owner', id)).map(r => r.path);
+      if (paths.length) await sb.storage.from(BUCKET).remove(paths);
+      ok(await sb.rpc('admin_remove_member', { member: id }));
+      await notify();
+    },
     async members() {
       await need();
       return ok(await sb.rpc('admin_members')).map(m => ({
         id: m.id, name: m.name, email: m.email, role: m.role, year: m.year, college: m.college, joined: Date.parse(m.joined),
-        invitedBy: m.invited_by_name || '', uploads: Number(m.uploads), invitesUsed: Number(m.invites_used), invitesTotal: Number(m.invites_total),
+        invitedById: m.invited_by || null, invitedBy: m.invited_by_name || '', uploads: Number(m.uploads), invitesUsed: Number(m.invites_used), invitesTotal: Number(m.invites_total),
         moderator: m.is_moderator, admin: m.is_admin, suspended: m.suspended,
       }));
     },
     async setMember(id, { moderator, suspended, moreInvites }) {
       await need();
       ok(await sb.rpc('admin_set_member', { member: id, make_moderator: moderator ?? null, make_suspended: suspended ?? null, more_invites: moreInvites || 0 }));
+      log(moderator !== undefined ? (moderator ? 'Made a reviewer' : 'Removed a reviewer') : suspended !== undefined ? (suspended ? 'Suspended a member' : 'Restored a member') : 'Gave more invites', '');
       await notify();
     },
   };

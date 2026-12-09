@@ -149,3 +149,31 @@ html.locked body > :not(.gate) { visibility:hidden; }
 .sheet input[type="password"] { width:100%; padding:7px 0; border:0; border-bottom:1.5px solid var(--ink); background:none; outline:none; border-radius:0; font-size:17px; }
 
 .sheet .links { display:flex; flex-wrap:wrap; gap:6px 24px; }
+
+/* admin controls */
+#banner { position:fixed; z-index:6; top:66px; left:50%; transform:translateX(-50%); max-width:min(640px, calc(100vw - 44px)); display:flex; gap:14px; align-items:flex-start;
+  background:var(--ink); color:var(--paper); padding:9px 10px 9px 16px; font-size:15px; line-height:1.4; }
+#banner[hidden] { display:none; }
+#banner button { border:0; background:none; color:inherit; padding:0 6px; font-size:15px; }
+#social button { padding:7px 6px; }
+.tabs button:disabled { color:var(--mid); cursor:default; background:none; }
+.table table.numbers { max-width:620px; }
+.table table.numbers td:not(:first-child), .table table.numbers th:not(:first-child) { text-align:right; font-variant-numeric:tabular-nums; }
+.table table.numbers td:not(:first-child) { font-size:22px; font-weight:600; letter-spacing:-.02em; }
+.ranked { margin:0; padding:0 0 0 1.6em; max-width:760px; font-size:16px; }
+.ranked li { padding:8px 0; border-top:1px solid var(--line); }
+.ranked .n { float:right; color:var(--mid); font-variant-numeric:tabular-nums; }
+.tree, .tree ul { list-style:none; margin:0; padding:0; }
+.tree ul { margin-left:14px; padding-left:16px; border-left:1.5px solid var(--ink); }
+.tree li { padding:5px 0; font-size:16px; }
+.tree li.suspended > .name { text-decoration:line-through; color:var(--mid); }
+.file.slim { grid-template-columns:minmax(140px, 1fr) minmax(140px, 1fr) auto; max-width:820px; }
+.thread.plain { cursor:default; }
+.thread.plain:hover { background:none; color:inherit; padding-left:0; }
+.thread.plain:hover .quiet { color:var(--mid); opacity:1; }
+.thread.plain .intro { margin:8px 0; font-size:15px; }
+.thread.plain .row { margin:6px 0 0; }
+.cards.edit { grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); }
+.cards.edit .card input { margin-top:6px; font-size:15px; padding:5px 0; }
+.card .why { white-space:normal; color:var(--ink); margin-top:6px; }
+a.btn { display:inline-block; color:inherit; text-decoration:none; }

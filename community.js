@@ -3,7 +3,8 @@
 (() => {
   const B = window.Backend, L = window.Library;
   const $ = id => document.getElementById(id);
-  const MAX_BYTES = 2 * 1024 * 1024, MAX_FILES = 40;
+  let MAX_BYTES = 2 * 1024 * 1024;   // the administrator can lower this in Settings
+  const MAX_FILES = 40;
 
   // el('button', { class: 'btn', onclick: fn }, 'Label') — text is always set as text, never as markup
   const el = (tag, props = {}, ...kids) => {
@@ -276,36 +277,126 @@
       mine.length
         ? el('div', { class: 'cards' }, mine.map(a => card(a,
             el('span', { class: 'status ' + a.status }, statusWord[a.status]),
+            a.status === 'rejected' && a.reason && el('span', { class: 'why' }, `Reviewer’s note: ${a.reason}`),
             el('div', { class: 'row' }, el('button', { class: 'btn', onclick: async () => { await B.remove(a.id); accountScreen(); } }, 'Remove')))))
         : el('p', { class: 'quiet' }, 'Nothing yet. Upload an SVG and it joins the library once a reviewer approves it.'),
       B.preview && [el('h3', {}, 'Preview controls'), el('div', { class: 'row' }, erase)]);
   }
 
-  /* ---------- admin panel: every member and every upload ---------- */
-  async function adminScreen() {
+  /* ---------- admin panel ---------- */
+  const twoClick = (label, sure, run) => {   // destructive buttons ask once more before acting
+    let armed = false;
+    const b = el('button', { class: 'btn', onclick: async () => { if (!armed) { armed = true; b.textContent = sure; return; } b.disabled = true; await run(); } }, label);
+    return b;
+  };
+  const saveFile = (text, name, type) => { const a = el('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+  const ADMIN_TABS = ['Overview', 'Members', 'Content', 'Settings', 'Activity'];
+
+  async function adminScreen(tab) {
+    tab = ADMIN_TABS.includes(tab) ? tab : 'Overview';
     const u = await B.user(); if (!u || !u.admin) return accountScreen();
-    const members = await B.members(), all = await B.assets();
-    const waiting = all.filter(a => a.status === 'pending').length, live = all.filter(a => a.status === 'approved').length;
-    const count = fn => members.filter(fn).length;
-    const set = (m, change) => async () => { try { await B.setMember(m.id, change); adminScreen(); } catch (x) { alert(x.message); } };
-    const day = t => t ? new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+    const tabs = el('div', { class: 'tabs' }, ADMIN_TABS.map(t => el('button', { 'aria-pressed': String(t === tab), onclick: () => adminScreen(t) }, t)));
+    const back = el('div', { class: 'row', style: 'margin-top:34px' }, el('button', { class: 'btn', onclick: () => accountScreen() }, 'Back to my account'));
+    const err = el('p', { class: 'error', role: 'alert' });
+    const guard = fn => async (...a) => { try { await fn(...a); } catch (x) { fail(err, x); err.scrollIntoView({ block: 'center' }); } };
+    let parts;
+    try { parts = await ({ Overview: adminOverview, Members: adminMembers, Content: adminContent, Settings: adminSettings, Activity: adminActivity })[tab](u, guard); }
+    catch (x) { parts = [el('p', { class: 'error' }, /function|relation|column|schema cache/i.test(x.message) ? 'This part needs the latest database script (schema-5-admin-controls.sql) to be run in Supabase first.' : x.message)]; }
+    openSheet('Admin', tabs, err, parts, back);
+  }
+
+  async function adminOverview() {
+    const st = await B.stats(), all = await B.assets();
+    const waiting = all.filter(a => a.status === 'pending').length;
+    let reports = 0; try { reports = (await B.reports()).length; } catch {}
+    const row = (label, v) => el('tr', {}, el('td', {}, label), el('td', {}, String(v.d7)), el('td', {}, String(v.d30)), el('td', {}, String(v.all)));
+    const byKey = new Map(L.items.map(i => [i.id, i]));
+    return [
+      el('div', { class: 'row' },
+        el('button', { class: 'btn solid', onclick: reviewScreen }, `Review uploads (${waiting})`),
+        el('button', { class: 'btn', onclick: reviewScreen }, `Open reports (${reports})`)),
+      el('h3', {}, 'Activity'),
+      el('div', { class: 'table' }, el('table', { class: 'numbers' },
+        el('thead', {}, el('tr', {}, ['', 'Last 7 days', 'Last 30 days', 'All time'].map(h => el('th', {}, h)))),
+        el('tbody', {}, row('New members', st.members), row('Uploads', st.uploads), row('Downloads', st.downloads), row('Posts and replies', st.posts)))),
+      el('h3', {}, 'Most downloaded'),
+      st.top.length
+        ? el('ol', { class: 'ranked' }, st.top.map(t => { const it = byKey.get(t.key); return el('li', {}, el('b', {}, it ? it.name : t.key), it && el('span', { class: 'quiet' }, ` ${it.cat}, ${it.col}`), el('span', { class: 'n' }, `${t.n} ${t.n === 1 ? 'download' : 'downloads'}`)); }))
+        : el('p', { class: 'quiet' }, 'No downloads recorded yet.')];
+  }
+
+  async function adminMembers(u, guard) {
+    const members = await B.members();
+    const redo = () => adminScreen('Members');
+    const set = (m, change) => guard(async () => { await B.setMember(m.id, change); redo(); });
     const cell = (...kids) => el('td', {}, kids);
     const find = el('input', { type: 'text', placeholder: 'Find a member by name, email or college', 'aria-label': 'Find a member' });
     const rows = members.map(m => {
       const tr = el('tr', { class: m.suspended ? 'suspended' : '' },
-        cell(el('b', {}, m.name), el('div', { class: 'quiet' }, m.email)),
+        cell(nameLink(m.id, m.name), el('div', { class: 'quiet' }, m.email)),
         cell(m.role === 'Other' ? 'Something else' : m.role, (m.year || m.college) && el('div', { class: 'quiet' }, [m.year, m.college].filter(Boolean).join(', '))),
-        cell(day(m.joined), el('div', { class: 'quiet' }, m.invitedBy ? `Invited by ${m.invitedBy}` : 'Founder')),
+        cell(when(m.joined), el('div', { class: 'quiet' }, m.invitedBy ? `Invited by ${m.invitedBy}` : 'Founder')),
         cell(`${m.uploads} ${m.uploads === 1 ? 'upload' : 'uploads'}`, el('div', { class: 'quiet' }, `${m.invitesUsed} of ${m.invitesTotal} invites used`)),
         cell(el('div', { class: 'row' },
           m.admin ? el('span', { class: 'status approved' }, 'Administrator')
                   : el('button', { class: 'btn', onclick: set(m, { moderator: !m.moderator }) }, m.moderator ? 'Remove as reviewer' : 'Make reviewer'),
-          el('button', { class: 'btn', onclick: set(m, { moreInvites: 10 }) }, 'Give 10 more invites'),
-          !m.admin && el('button', { class: 'btn', onclick: set(m, { suspended: !m.suspended }) }, m.suspended ? 'Restore' : 'Suspend'))));
+          el('button', { class: 'btn', onclick: () => editMemberScreen(m) }, 'Edit'),
+          el('button', { class: 'btn', onclick: set(m, { moreInvites: 10 }) }, '10 more invites'),
+          m.invitesTotal > m.invitesUsed && twoClick('Revoke unused invites', `Revoke ${m.invitesTotal - m.invitesUsed} codes?`, guard(async () => { await B.revokeInvites(m.id); redo(); })),
+          !m.admin && el('button', { class: 'btn', onclick: set(m, { suspended: !m.suspended }) }, m.suspended ? 'Restore' : 'Suspend'),
+          !m.admin && twoClick('Remove', 'Delete account and all their content?', guard(async () => { await B.removeMember(m.id); redo(); })))));
       tr.dataset.find = `${m.name} ${m.email} ${m.college} ${m.role} ${m.year}`.toLowerCase();
       return tr;
     });
     find.addEventListener('input', () => { const t = find.value.trim().toLowerCase(); for (const r of rows) r.hidden = !!t && !r.dataset.find.includes(t); });
+
+    // who invited whom
+    const kids = new Map(); for (const m of members) { const k = m.invitedById || ''; (kids.get(k) || kids.set(k, []).get(k)).push(m); }
+    const known = new Set(members.map(m => m.id));
+    const branch = m => el('li', { class: m.suspended ? 'suspended' : '' }, nameLink(m.id, m.name), el('span', { class: 'quiet' }, ` ${when(m.joined)}`),
+      kids.has(m.id) && el('ul', {}, kids.get(m.id).map(branch)));
+    const roots = members.filter(m => !m.invitedById || !known.has(m.invitedById));
+
+    const csv = () => {
+      const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+      const head = ['Name', 'Email', 'Role', 'Year', 'College', 'Joined', 'Invited by', 'Uploads', 'Invites used', 'Invites total', 'Reviewer', 'Administrator', 'Suspended'];
+      const lines = members.map(m => [m.name, m.email, m.role, m.year, m.college, m.joined ? new Date(m.joined).toISOString().slice(0, 10) : '', m.invitedBy, m.uploads, m.invitesUsed, m.invitesTotal, m.moderator ? 'yes' : '', m.admin ? 'yes' : '', m.suspended ? 'yes' : ''].map(q).join(','));
+      saveFile('\ufeff' + [head.map(q).join(','), ...lines].join('\r\n'), 'members.csv', 'text/csv');
+    };
+    const emails = members.filter(m => !m.suspended).map(m => m.email);
+    const copy = el('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(emails.join(', ')); copy.textContent = 'Copied'; } catch { copy.textContent = 'Could not copy'; } setTimeout(() => { copy.textContent = 'Copy all emails'; }, 1400); } }, 'Copy all emails');
+
+    return [
+      el('div', { class: 'stats' },
+        el('div', {}, el('b', {}, String(members.length)), 'members'),
+        el('div', {}, el('b', {}, String(members.filter(m => m.role === 'Architect').length)), 'architects'),
+        el('div', {}, el('b', {}, String(members.filter(m => m.role === 'Architecture student').length)), 'students')),
+      el('div', { class: 'row' },
+        el('button', { class: 'btn', onclick: csv }, 'Export to a spreadsheet'), copy,
+        el('a', { class: 'btn', href: 'mailto:?bcc=' + encodeURIComponent(emails.join(',')) }, 'Email everyone')),
+      el('p', { class: 'quiet' }, 'Email everyone opens your own email app with every member in the hidden "Bcc" line, so members do not see each other’s addresses.'),
+      el('label', { class: 'field' }, find),
+      el('div', { class: 'table' }, el('table', {},
+        el('thead', {}, el('tr', {}, ['Member', 'Who they are', 'Joined', 'Activity', ''].map(h => el('th', {}, h)))),
+        el('tbody', {}, rows))),
+      el('h3', {}, 'Who invited whom'),
+      el('ul', { class: 'tree' }, roots.map(branch))];
+  }
+
+  function editMemberScreen(m) {
+    const who = whoFields(m), err = el('p', { class: 'error', role: 'alert' });
+    openSheet(m.name,
+      el('p', { class: 'quiet' }, m.email),
+      el('form', { onsubmit: async e => { e.preventDefault(); try { await B.editMember(m.id, who.read()); adminScreen('Members'); } catch (x) { fail(err, x); } } },
+        who.nodes, err,
+        el('div', { class: 'row' }, el('button', { class: 'btn solid', type: 'submit' }, 'Save'), el('button', { class: 'btn', type: 'button', onclick: () => adminScreen('Members') }, 'Cancel'))));
+  }
+
+  async function adminContent(u, guard) {
+    const all = await B.assets(), waiting = all.filter(a => a.status === 'pending').length;
+    let reports = 0; try { reports = (await B.reports()).length; } catch {}
+    const cats = new Map(); for (const a of all) cats.set(a.cat, (cats.get(a.cat) || 0) + 1);
+    const feat = await B.featured(), byKey = new Map(L.items.map(i => [i.id, i]));
 
     // Publishing reads the asset files that sit beside the page, so it only makes sense on the computer that has them.
     const canPublish = !!B.publishLibrary && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
@@ -321,27 +412,65 @@
       publish.disabled = false;
     } }, 'Publish built-in assets to private storage');
 
-    openSheet('Admin',
-      el('div', { class: 'stats' },
-        el('div', {}, el('b', {}, String(members.length)), 'members'),
-        el('div', {}, el('b', {}, String(count(m => m.role === 'Architect'))), 'architects'),
-        el('div', {}, el('b', {}, String(count(m => m.role === 'Architecture student'))), 'students'),
-        el('div', {}, el('b', {}, String(waiting)), 'uploads waiting'),
-        el('div', {}, el('b', {}, String(live)), 'community assets live')),
+    return [
       el('div', { class: 'row' },
         el('button', { class: 'btn solid', onclick: reviewScreen }, `Review uploads (${waiting})`),
-        el('button', { class: 'btn', onclick: () => accountScreen() }, 'Back to my account')),
+        el('button', { class: 'btn', onclick: reviewScreen }, `Open reports (${reports})`)),
+      el('h3', {}, 'Community categories', el('small', {}, String(cats.size))),
+      el('p', {}, 'Rename a category, or type the name of another one to merge the two. The built-in libraries keep their own categories.'),
+      cats.size ? el('div', { class: 'files' }, [...cats].sort().map(([cat, n]) => {
+        const to = el('input', { type: 'text', value: cat, maxlength: 60, 'aria-label': `New name for ${cat}` });
+        return el('div', { class: 'file slim' }, el('div', {}, el('b', {}, cat), el('div', { class: 'note' }, `${n} ${n === 1 ? 'asset' : 'assets'}`)), to,
+          el('button', { class: 'btn', onclick: guard(async () => { if (to.value.trim() && to.value.trim() !== cat) { await B.renameCategory(cat, to.value); adminScreen('Content'); } }) }, 'Rename'));
+      })) : el('p', { class: 'quiet' }, 'No community uploads yet.'),
+      el('h3', {}, 'Featured assets', el('small', {}, String(feat.length))),
+      el('p', {}, 'To feature an asset, select it on the canvas and press Feature. Members find them under Featured.'),
+      feat.length ? el('div', { class: 'files' }, feat.map(k => { const it = byKey.get(k); return el('div', { class: 'file slim' },
+        el('div', {}, el('b', {}, it ? it.name : k), it && el('div', { class: 'note' }, `${it.cat}, ${it.col}`)), el('span'),
+        el('button', { class: 'btn', onclick: guard(async () => { await B.setFeatured(k, false); adminScreen('Content'); }) }, 'Stop featuring')); }))
+        : el('p', { class: 'quiet' }, 'Nothing is featured yet.'),
       canPublish && [
         el('h3', {}, 'Private library'),
         el('p', {}, B.privateLibrary
           ? 'Members are being served the built-in assets from private storage. Publish again after adding or changing assets.'
           : 'Copy the built-in assets into private storage, so that only signed-in members can download them.'),
-        el('div', { class: 'row' }, publish), pubNote],
-      el('h3', {}, 'Members', el('small', {}, String(members.length))),
-      el('label', { class: 'field' }, find),
-      el('div', { class: 'table' }, el('table', {},
-        el('thead', {}, el('tr', {}, ['Member', 'Who they are', 'Joined', 'Activity', ''].map(h => el('th', {}, h)))),
-        el('tbody', {}, rows))));
+        el('div', { class: 'row' }, publish), pubNote]];
+  }
+
+  async function adminSettings(u, guard) {
+    const s = await B.settings();
+    const name = el('input', { type: 'text', value: s.siteName, maxlength: 40 });
+    const each = el('input', { type: 'text', inputmode: 'numeric', value: s.invitesEach });
+    const size = el('input', { type: 'text', inputmode: 'numeric', value: s.maxUploadKb });
+    const paused = el('input', { type: 'checkbox', checked: s.signupsPaused });
+    const news = el('textarea', { rows: 3, maxlength: 300, placeholder: 'Leave empty for no banner' }, s.announcement);
+    const done = el('p', { class: 'notice', role: 'status' });
+    return [
+      el('form', { onsubmit: guard(async e => {
+        e.preventDefault(); done.textContent = '';
+        await B.saveSettings({ siteName: name.value, invitesEach: each.value, maxUploadKb: size.value, signupsPaused: paused.checked, announcement: news.value });
+        done.textContent = 'Saved.';
+      }) },
+        el('h3', { style: 'margin-top:0' }, 'The site'),
+        el('label', { class: 'field' }, el('span', {}, 'Name, shown on the login page and at the top of the library'), name),
+        el('label', { class: 'field wide' }, el('span', {}, 'Announcement, shown to every member as a banner until they close it'), news),
+        el('h3', {}, 'Joining'),
+        el('label', { class: 'field' }, el('span', {}, 'Invite codes given to each new member (0 to 100)'), each),
+        el('label', { class: 'check' }, paused, el('span', {}, 'Pause joining. Existing members can still sign in, but invite codes stop working until you switch this off.')),
+        el('h3', {}, 'Uploads'),
+        el('label', { class: 'field' }, el('span', {}, 'Largest SVG a member can upload, in KB (50 to 2048)'), size),
+        done,
+        el('div', { class: 'row' }, el('button', { class: 'btn solid', type: 'submit' }, 'Save settings'))),
+      !B.preview && el('p', { class: 'quiet' }, 'The name on sign-in emails is set separately, in Supabase under Authentication, Emails, SMTP Settings.')];
+  }
+
+  async function adminActivity() {
+    const log = await B.activity();
+    return [
+      el('p', {}, 'Every action taken by you and your reviewers, newest first. Entries cannot be edited or deleted.'),
+      log.length ? el('div', { class: 'threads' }, log.map(l => el('div', { class: 'thread plain' },
+        el('b', {}, l.action), el('span', { class: 'quiet' }, [l.detail, l.actorName, new Date(l.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })].filter(Boolean).join(' · ')))))
+        : el('p', { class: 'quiet' }, 'Nothing recorded yet.')];
   }
 
   /* ---------- upload ---------- */
@@ -408,23 +537,61 @@
     ready();
   }
 
-  /* ---------- review ---------- */
+  /* ---------- review: uploads and reports ---------- */
   async function reviewScreen() {
     const u = await B.user(); if (!u || !(u.moderator || u.admin)) return accountScreen();
     const all = await B.assets(), waiting = all.filter(a => a.status === 'pending'), live = all.filter(a => a.status === 'approved');
-    const act = (a, status) => async () => { await B.review(a.id, status); reviewScreen(); };
-    openSheet('Review',
-      el('h3', { style: 'margin-top:0' }, 'Waiting', el('small', {}, String(waiting.length))),
-      waiting.length
-        ? el('div', { class: 'cards' }, waiting.map(a => card(a, el('span', {}, `From ${a.ownerName}, ${kb(a.bytes)}`),
-            el('div', { class: 'row' }, el('button', { class: 'btn solid', onclick: act(a, 'approved') }, 'Approve'), el('button', { class: 'btn', onclick: act(a, 'rejected') }, 'Reject')))))
-        : el('p', { class: 'quiet' }, 'Nothing is waiting for review.'),
+    let reports = []; try { reports = await B.reports(); } catch {}
+    const err = el('p', { class: 'error', role: 'alert' });
+    const guard = fn => async () => { try { await fn(); reviewScreen(); } catch (x) { fail(err, x); err.scrollIntoView({ block: 'center' }); } };
+    const cats = el('datalist', { id: 'cat-list' }, L.categories().map(c => el('option', { value: c })));
+
+    const pendingCard = a => {
+      const name = el('input', { type: 'text', value: a.name, maxlength: 80, 'aria-label': 'Name' });
+      const cat = el('input', { type: 'text', value: a.cat, maxlength: 60, list: 'cat-list', 'aria-label': 'Category' });
+      const why = el('input', { type: 'text', maxlength: 300, placeholder: 'Reason, if rejecting', 'aria-label': 'Reason for rejecting' });
+      return el('div', { class: 'card' },
+        el('img', { src: a.url, alt: '', loading: 'lazy' }),
+        name, cat, el('span', {}, `From ${a.ownerName}, ${kb(a.bytes)}`), why,
+        el('div', { class: 'row' },
+          el('button', { class: 'btn solid', onclick: guard(async () => { if (name.value.trim() !== a.name || cat.value.trim() !== a.cat) await B.editAsset(a.id, { name: name.value, cat: cat.value }); await B.review(a.id, 'approved'); }) }, 'Approve'),
+          el('button', { class: 'btn', onclick: guard(() => B.review(a.id, 'rejected', why.value)) }, 'Reject')));
+    };
+    const liveCard = a => {
+      const why = el('input', { type: 'text', maxlength: 300, placeholder: 'Reason, if taking down', 'aria-label': 'Reason for taking down' });
+      return card(a, el('span', {}, `From ${a.ownerName}`), why,
+        el('div', { class: 'row' }, el('button', { class: 'btn', onclick: guard(() => B.review(a.id, 'rejected', why.value)) }, 'Take down')));
+    };
+    const open = r => () => {
+      if (r.kind === 'asset') { closeSheet(); L.setScope({ label: 'reported asset', test: it => it.id === r.target }); }
+      else threadScreen(r.kind === 'reply' ? r.target.split('/')[0] : r.target);
+    };
+
+    openSheet('Review', cats, err,
+      el('h3', { style: 'margin-top:0' }, 'Reports', el('small', {}, String(reports.length))),
+      reports.length
+        ? el('div', { class: 'threads' }, reports.map(r => el('div', { class: 'thread plain' },
+            el('b', {}, r.label || r.target),
+            el('span', { class: 'quiet' }, `${r.kind === 'asset' ? 'Asset' : r.kind === 'thread' ? 'Discussion' : 'Reply'} · reported by ${r.reporterName} · ${when(r.created)}`),
+            el('p', { class: 'intro' }, r.reason),
+            el('div', { class: 'row' }, el('button', { class: 'btn', onclick: open(r) }, 'Open it'), el('button', { class: 'btn', onclick: guard(() => B.resolveReport(r.id)) }, 'Mark as dealt with')))))
+        : el('p', { class: 'quiet' }, 'No open reports.'),
+      el('h3', {}, 'Waiting', el('small', {}, String(waiting.length))),
+      waiting.length ? el('div', { class: 'cards edit' }, waiting.map(pendingCard)) : el('p', { class: 'quiet' }, 'Nothing is waiting for review.'),
       el('h3', {}, 'In the library', el('small', {}, String(live.length))),
-      live.length
-        ? el('div', { class: 'cards' }, live.map(a => card(a, el('span', {}, `From ${a.ownerName}`),
-            el('div', { class: 'row' }, el('button', { class: 'btn', onclick: act(a, 'rejected') }, 'Take down')))))
-        : el('p', { class: 'quiet' }, 'No community assets are in the library yet.'),
-      el('div', { class: 'row', style: 'margin-top:34px' }, u.admin && el('button', { class: 'btn', onclick: adminScreen }, 'Admin panel'), el('button', { class: 'btn', onclick: () => accountScreen() }, 'Back to my account')));
+      live.length ? el('div', { class: 'cards edit' }, live.map(liveCard)) : el('p', { class: 'quiet' }, 'No community assets are in the library yet.'),
+      el('div', { class: 'row', style: 'margin-top:34px' }, u.admin && el('button', { class: 'btn', onclick: () => adminScreen() }, 'Admin panel'), el('button', { class: 'btn', onclick: () => accountScreen() }, 'Back to my account')));
+  }
+
+  // a member telling the reviewers that something is wrong
+  function reportScreen(what, back) {
+    const text = el('textarea', { rows: 4, maxlength: 500, placeholder: 'For example: this is not their own work, or it is offensive.' });
+    const err = el('p', { class: 'error', role: 'alert' });
+    openSheet('Report',
+      el('p', {}, 'You are reporting: ', el('b', {}, what.label)),
+      el('form', { onsubmit: async e => { e.preventDefault(); try { await B.report({ ...what, reason: text.value }); openSheet('Report', el('p', {}, 'Thank you. A reviewer will take a look.'), el('div', { class: 'row' }, el('button', { class: 'btn', onclick: back }, 'Done'))); } catch (x) { fail(err, x); } } },
+        el('label', { class: 'field wide' }, el('span', {}, 'What is wrong with it?'), text), err,
+        el('div', { class: 'row' }, el('button', { class: 'btn solid', type: 'submit' }, 'Send report'), el('button', { class: 'btn', type: 'button', onclick: back }, 'Cancel'))));
   }
 
   /* ---------- members directory and intro boards ---------- */
@@ -470,10 +637,10 @@
   /* ---------- discussions ---------- */
   const threadRow = t => el('button', { class: 'thread', onclick: () => threadScreen(t.id) },
     el('b', {}, t.title),
-    el('span', { class: 'quiet' }, `${t.topic} · ${t.authorName} · ${when(t.last)} · ${t.replies} ${t.replies === 1 ? 'reply' : 'replies'}`));
+    el('span', { class: 'quiet' }, `${t.pinned ? 'Pinned · ' : ''}${t.topic} · ${t.authorName} · ${when(t.last)} · ${t.replies} ${t.replies === 1 ? 'reply' : 'replies'}`));
 
   async function discussScreen(topic) {
-    const all = await B.threads(), list = topic ? all.filter(t => t.topic === topic) : all;
+    const all = (await B.threads()).sort((x, y) => (y.pinned - x.pinned) || (y.last - x.last)), list = topic ? all.filter(t => t.topic === topic) : all;
     const tab = (label, value) => el('button', { 'aria-pressed': String((topic || '') === value), onclick: () => discussScreen(value) }, label);
     openSheet('Discuss',
       el('p', {}, 'Share ideas, ask for feedback, request assets you need, or show what you are working on.'),
@@ -503,15 +670,18 @@
     const mine = a => u && (a === u.id || u.moderator || u.admin);
     const text = el('textarea', { rows: 4, maxlength: 4000, placeholder: 'Add to the discussion' });
     const err = el('p', { class: 'error', role: 'alert' });
-    const post = (p, remove) => el('div', { class: 'post' },
+    const reviewer = u && (u.moderator || u.admin);
+    const post = (p, remove, what) => el('div', { class: 'post' },
       el('div', { class: 'quiet' }, nameLink(p.author, p.authorName), ` · ${when(p.created)}`,
-        mine(p.author) && el('button', { class: 'name', onclick: remove }, 'Remove')),
+        mine(p.author) && el('button', { class: 'name', onclick: remove }, 'Remove'),
+        u && p.author !== u.id && el('button', { class: 'name', onclick: () => reportScreen(what, () => threadScreen(id)) }, 'Report')),
       el('p', { class: 'intro' }, p.body));
     openSheet(t.title,
-      el('p', { class: 'quiet' }, t.topic),
-      post(t, async () => { await B.removeThread(t.id); discussScreen(); }),
+      el('p', { class: 'quiet' }, t.pinned ? `Pinned · ${t.topic}` : t.topic),
+      reviewer && el('div', { class: 'row' }, el('button', { class: 'btn', onclick: async () => { try { await B.pinThread(t.id, !t.pinned); threadScreen(id); } catch (x) { fail(err, x); } } }, t.pinned ? 'Unpin' : 'Pin to the top')),
+      post(t, async () => { await B.removeThread(t.id); discussScreen(); }, { kind: 'thread', target: t.id, label: t.title }),
       el('h3', {}, 'Replies', el('small', {}, String(t.posts.length))),
-      t.posts.map(p => post(p, async () => { await B.removeReply(t.id, p.id); threadScreen(id); })),
+      t.posts.map(p => post(p, async () => { await B.removeReply(t.id, p.id); threadScreen(id); }, { kind: 'reply', target: `${t.id}/${p.id}`, label: `Reply by ${p.authorName} in “${t.title}”` })),
       el('form', { onsubmit: async e => { e.preventDefault(); try { await B.reply(t.id, text.value); threadScreen(id); } catch (x) { fail(err, x); } } },
         el('label', { class: 'field wide' }, text), err,
         el('div', { class: 'row' }, el('button', { class: 'btn solid', type: 'submit' }, 'Reply'), el('button', { class: 'btn', type: 'button', onclick: () => discussScreen() }, 'All discussions'))));
@@ -536,13 +706,35 @@
   }
 
   /* ---------- tray: credit and favourites ---------- */
-  let favSet = new Set(), current = [];
-  const byBtn = $('by'), favBtn = $('fav');
+  let favSet = new Set(), current = [], user = null;
+  const featSet = new Set();
+  const byBtn = $('by'), favBtn = $('fav'), featBtn = $('feature'), reportBtn = $('report');
   function paintTray() {
     const one = current.length === 1 && current[0].by ? current[0] : null;
     byBtn.hidden = !one; if (one) byBtn.textContent = `By ${one.byName}`;
     const saved = current.length > 0 && current.every(it => favSet.has(it.id));
     favBtn.textContent = saved ? 'Saved' : 'Save'; favBtn.setAttribute('aria-pressed', saved);
+    const only = current.length === 1 ? current[0] : null, reviewer = user && (user.moderator || user.admin);
+    featBtn.hidden = !(only && reviewer); if (only) featBtn.textContent = featSet.has(only.id) ? 'Stop featuring' : 'Feature';
+    reportBtn.hidden = !(one && user && one.by !== user.id);
+  }
+  featBtn.onclick = async () => { const it = current[0]; if (it) await B.setFeatured(it.id, !featSet.has(it.id)).catch(x => alert(x.message)); };
+  reportBtn.onclick = () => { const it = current[0]; if (it) reportScreen({ kind: 'asset', target: it.id, label: `${it.name}, shared by ${it.byName}` }, closeSheet); };
+  $('open-featured').onclick = () => L.setScope({ label: 'featured', test: it => featSet.has(it.id) });
+  document.addEventListener('library:download', e => { B.logDownload(e.detail.map(it => it.id)).catch(() => {}); });
+
+  /* ---------- site settings and the announcement banner ---------- */
+  const banner = el('div', { id: 'banner', role: 'status', hidden: true }, el('span'), el('button', { 'aria-label': 'Close announcement', onclick: () => { try { localStorage.setItem('asset-library.announcement-closed', banner.firstChild.textContent); } catch {} banner.hidden = true; } }, '✕'));
+  document.body.append(banner);
+  function applySettings(s, signedIn) {
+    const name = s.siteName || 'Asset library';
+    document.title = name; document.querySelector('#brand h1').textContent = name; gate.querySelector('h1').textContent = name;
+    if (s.maxUploadKb) MAX_BYTES = s.maxUploadKb * 1024;
+    tabJoin.textContent = s.signupsPaused ? 'Joining is paused' : 'Join with an invite'; tabJoin.disabled = !!s.signupsPaused;
+    if (s.signupsPaused && joining) setJoining(false);
+    let closed = ''; try { closed = localStorage.getItem('asset-library.announcement-closed') || ''; } catch {}
+    const text = signedIn ? (s.announcement || '') : '';
+    banner.firstChild.textContent = text; banner.hidden = !text || text === closed;
   }
   document.addEventListener('library:selection', e => { current = e.detail; paintTray(); });
   byBtn.onclick = () => { const it = current[0]; if (it && it.by) personScreen(it.by); };
@@ -556,8 +748,11 @@
   $('upload').onclick = () => uploadScreen();
   let libraryLoaded = false;
   async function refresh() {
-    const u = await B.user();
+    const u = user = await B.user();
     showGate(!u);
+    // the name, limits and banner; older databases without settings simply keep the defaults
+    try { applySettings(u ? await B.settings() : await B.publicSettings(), !!u); } catch { applySettings({}, !!u); }
+    try { const f = await B.featured(); featSet.clear(); f.forEach(k => featSet.add(k)); } catch {}
     // With a private library the built-in assets arrive only after sign-in, and leave with you.
     if (B.privateLibrary) {
       if (!u && libraryLoaded) return location.reload();
@@ -575,5 +770,5 @@
   B.onChange(refresh);
   refresh();
 
-  window.Community = { addFiles, cleanSVG, uploadScreen, accountScreen, reviewScreen, adminScreen, peopleScreen, personScreen, discussScreen, threadScreen };
+  window.Community = { addFiles, cleanSVG, uploadScreen, accountScreen, reviewScreen, adminScreen, peopleScreen, personScreen, discussScreen, threadScreen, reportScreen };
 })();
