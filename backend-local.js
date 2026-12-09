@@ -26,6 +26,12 @@
   const needAdmin = () => { const u = need(); if (!u.admin) throw new Error('Only the administrator can do that.'); return u; };
   const clip = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
   const need = () => { const u = me(); if (!u) throw new Error('Sign in first.'); return u; };
+  const MIN_PASSWORD = 8;
+  const mail = v => { v = String(v || '').trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) throw new Error('That does not look like an email address.'); return v; };
+  const find = email => Object.values(state.users).find(x => x.email === email);
+  // even in the preview, never keep a password as typed
+  const scramble = async (email, password) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(email + '\n' + password))), b => b.toString(16).padStart(2, '0')).join('');
+  let recovering = false; const recoveryListeners = new Set();
 
   // uploaded SVG text, keyed by asset id
   const db = new Promise((res, rej) => {
@@ -54,34 +60,58 @@
     user: async () => me(),
     onChange: fn => { listeners.add(fn); },
 
-    // Members sign in with their email alone. Joining needs an unused invite code and a few
-    // details about who you are, and gives the new member their own set of codes to pass on.
-    async signInEmail(email, code, profile) {
-      email = String(email).trim().toLowerCase();
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('That does not look like an email address.');
-      let u = Object.values(state.users).find(x => x.email === email);
-      if (u && u.suspended) throw new Error('This account has been suspended. Contact the administrator.');
-      if (!u) {
-        if (!profile) throw new Error('This email is not a member yet. Choose Join and enter your invite code.');
-        code = String(code || '').trim().toUpperCase();
-        if (!code) throw new Error('Enter your invite code.');
-        const inv = state.invites.find(i => i.code === code), founder = code === FOUNDER_CODE;
-        if (!founder) {
-          if (!inv) throw new Error('That invite code is not valid.');
-          if (inv.usedBy) throw new Error('That invite code has already been used.');
-        }
-        const name = clip(profile.name, 60), college = clip(profile.college, 80), year = clip(profile.year, 30);
-        if (!name) throw new Error('Tell us your name.');
-        if (!ROLES.includes(profile.role)) throw new Error('Tell us whether you are an architect or a student.');
-        if (profile.role === 'Architecture student' && (!college || !year)) throw new Error('Students: add your college and your year.');
-        u = { id: uid('u_'), email, name, role: profile.role, year: profile.role === 'Architecture student' ? year : '', college,
-              moderator: founder, admin: founder, suspended: false, invitedBy: inv ? inv.owner : null, created: Date.now() };
-        state.users[u.id] = u;
-        if (inv) inv.usedBy = u.id;
-        for (let i = 0; i < INVITES_EACH; i++) state.invites.push({ code: newCode(), owner: u.id, usedBy: null });
-      }
-      state.session = u.id; changed(); return u;
+    // ---- signing in (preview: nothing is emailed, so links and confirmations happen instantly) ----
+    minPassword: MIN_PASSWORD,
+
+    async signIn(email, password) {
+      const u = find(mail(email));
+      if (!u) throw new Error('This email is not a member yet. Choose Join and enter your invite code.');
+      if (u.suspended) throw new Error('This account has been suspended. Contact the administrator.');
+      if (!password) throw new Error('Enter your password.');
+      if (!u.pass || u.pass !== await scramble(u.email, password)) throw new Error('That email and password do not match. If you never set a password, use "Email me a link instead".');
+      state.session = u.id; changed();
     },
+
+    async join(email, password, code, profile) {
+      email = mail(email); profile = profile || {};
+      if (find(email)) throw new Error('This email is already a member. Choose Sign in.');
+      if (String(password || '').length < MIN_PASSWORD) throw new Error(`Choose a password of at least ${MIN_PASSWORD} characters.`);
+      code = String(code || '').trim().toUpperCase();
+      if (!code) throw new Error('Enter your invite code.');
+      const inv = state.invites.find(i => i.code === code), founder = code === FOUNDER_CODE;
+      if (!founder) {
+        if (!inv) throw new Error('That invite code is not valid.');
+        if (inv.usedBy) throw new Error('That invite code has already been used.');
+      }
+      const name = clip(profile.name, 60), college = clip(profile.college, 80), year = clip(profile.year, 30);
+      if (!name) throw new Error('Tell us your name.');
+      if (!ROLES.includes(profile.role)) throw new Error('Tell us whether you are an architect or a student.');
+      if (profile.role === 'Architecture student' && (!college || !year)) throw new Error('Students: add your college and your year.');
+      const u = { id: uid('u_'), email, name, role: profile.role, year: profile.role === 'Architecture student' ? year : '', college,
+                  moderator: founder, admin: founder, suspended: false, invitedBy: inv ? inv.owner : null, created: Date.now(), pass: await scramble(email, password) };
+      state.users[u.id] = u;
+      if (inv) inv.usedBy = u.id;
+      for (let i = 0; i < INVITES_EACH; i++) state.invites.push({ code: newCode(), owner: u.id, usedBy: null });
+      state.session = u.id; changed(); return {};
+    },
+
+    async sendLink(email) {
+      const u = find(mail(email));
+      if (!u) throw new Error('This email is not a member yet. Choose Join and enter your invite code.');
+      if (u.suspended) throw new Error('This account has been suspended. Contact the administrator.');
+      state.session = u.id; changed(); return {};
+    },
+    async resetPassword(email) {
+      const u = find(mail(email));
+      if (u && !u.suspended) { state.session = u.id; changed(); recovering = true; recoveryListeners.forEach(fn => fn()); }
+      return { sent: true, email: mail(email), preview: true };
+    },
+    async setPassword(password) {
+      const u = need();
+      if (String(password || '').length < MIN_PASSWORD) throw new Error(`Choose a password of at least ${MIN_PASSWORD} characters.`);
+      u.pass = await scramble(u.email, password); recovering = false; changed();
+    },
+    onRecovery: fn => { recoveryListeners.add(fn); if (recovering) fn(); },
 
     // Your own invite codes and who, if anyone, has used each one.
     async invites() {

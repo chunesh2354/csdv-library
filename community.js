@@ -146,9 +146,11 @@
       read: () => ({ name: name.value, role: role.value, year: year.value, college: college.value }) };
   }
 
-  const gEmail = el('input', { type: 'email', name: 'email', autocomplete: 'email', required: true, placeholder: 'you@example.com' });
+  const gEmail = el('input', { type: 'email', name: 'email', autocomplete: 'username', required: true, placeholder: 'you@example.com' });
+  const gPass = el('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
+  const gPassLabel = el('span');
   const gCode = el('input', { type: 'text', name: 'invite', autocomplete: 'off', spellcheck: 'false', placeholder: 'XXXX-XXXX', maxlength: 20 });
-  const gErr = el('p', { class: 'error', role: 'alert' });
+  const gErr = el('p', { class: 'error', role: 'alert' }), gNote = el('p', { class: 'notice', role: 'status' });
   const gWho = whoFields();
   const gJoinOnly = el('div', { hidden: true }, el('label', { class: 'field' }, el('span', {}, 'Invite code'), gCode), gWho.nodes);
   const gSubmit = el('button', { class: 'btn solid', type: 'submit' });
@@ -156,42 +158,68 @@
   let joining = false;
   const tabIn = el('button', { type: 'button', onclick: () => setJoining(false) }, 'Sign in');
   const tabJoin = el('button', { type: 'button', onclick: () => setJoining(true) }, 'Join with an invite');
+  // one request at a time, with the outcome shown under the form
+  const attempt = async fn => {
+    gErr.textContent = ''; gNote.textContent = ''; gSubmit.disabled = true;
+    try { await fn(); } catch (x) { fail(gErr, x); } finally { gSubmit.disabled = false; }
+  };
+  const gAlt = el('div', { class: 'alt' },
+    el('button', { type: 'button', class: 'name', onclick: () => attempt(async () => {
+      const r = await B.resetPassword(gEmail.value);
+      if (!r.preview) gNote.textContent = `If ${r.email} is a member, a link to choose a new password is on its way.`;
+    }) }, 'Forgot password?'),
+    el('button', { type: 'button', class: 'name', onclick: () => attempt(async () => {
+      const r = await B.sendLink(gEmail.value);
+      if (r && r.sent) gNote.textContent = `We sent a sign-in link to ${r.email}. Open it in this browser.`;
+    }) }, 'Email me a link instead'));
   function setJoining(on) {
-    joining = on; gJoinOnly.hidden = !on; gErr.textContent = '';
+    joining = on; gJoinOnly.hidden = !on; gAlt.hidden = on; gErr.textContent = '';
     tabIn.setAttribute('aria-pressed', !on); tabJoin.setAttribute('aria-pressed', on);
-    gIntro.textContent = on ? 'Joining is by invitation. Enter the code a member gave you and tell us a little about yourself.' : 'This library is for members. Sign in with the email you joined with.';
-    gSubmit.textContent = on ? 'Join' : (B.preview ? 'Enter' : 'Email me a sign-in link');
+    gIntro.textContent = on ? 'Joining is by invitation. Enter the code a member gave you and tell us a little about yourself.' : 'This library is for members. Sign in with your email and password.';
+    gPassLabel.textContent = on ? `Choose a password, ${B.minPassword} characters or more` : 'Password';
+    gPass.setAttribute('autocomplete', on ? 'new-password' : 'current-password');
+    gSubmit.textContent = on ? 'Join' : 'Sign in';
   }
+  const gForm = el('form', { onsubmit: e => {
+    e.preventDefault();
+    attempt(async () => {
+      if (!joining) return B.signIn(gEmail.value, gPass.value);
+      const r = await B.join(gEmail.value, gPass.value, gCode.value, gWho.read());
+      if (r && r.confirm) { gForm.reset(); setJoining(false); gNote.textContent = `Almost there. We sent a confirmation link to ${r.email}. Open it and you are in.`; }
+    });
+  } },
+    el('label', { class: 'field' }, el('span', {}, 'Email'), gEmail),
+    el('label', { class: 'field' }, gPassLabel, gPass),
+    gJoinOnly, gErr, gNote,
+    el('div', { class: 'row' }, gSubmit,
+      B.google && el('button', { class: 'btn', type: 'button', onclick: () => B.signInGoogle().catch(x => fail(gErr, x)) }, 'Continue with Google')),
+    gAlt);
   const gate = el('div', { id: 'gate', class: 'gate', role: 'dialog', 'aria-label': 'Sign in' },
     el('h1', {}, 'Asset library'),
     el('div', { class: 'gate-form' },
       el('div', { class: 'tabs' }, tabIn, tabJoin),
-      gIntro,
-      el('form', { onsubmit: async e => {
-        e.preventDefault(); gErr.textContent = '';
-        gSubmit.disabled = true;
-        try {
-          const r = await B.signInEmail(gEmail.value, joining ? gCode.value : '', joining ? gWho.read() : null);
-          gate.querySelector('form').reset(); setJoining(false);
-          // the real service signs nobody in here: it emails a link that does
-          if (r && r.sent) gIntro.textContent = `We sent a sign-in link to ${r.email}. Open it on this device to enter the library.`;
-        }
-        catch (x) { fail(gErr, x); }
-        finally { gSubmit.disabled = false; }
-      } },
-        el('label', { class: 'field' }, el('span', {}, 'Email'), gEmail),
-        gJoinOnly, gErr,
-        el('div', { class: 'row' }, gSubmit,
-          (B.preview || B.google) && el('button', { class: 'btn', type: 'button', disabled: B.preview, title: B.preview ? 'Works once the account service is connected' : null,
-            onclick: () => B.signInGoogle().catch(x => fail(gErr, x)) }, 'Continue with Google'))),
+      gIntro, gForm,
       B.preview && el('p', { class: 'quiet' }, `Preview: to create the first member (the administrator), choose Join and use the invite code ${B.previewCode}.`)));
   setJoining(false);
   document.body.insertBefore(gate, note.isConnected ? note : null);
   function showGate(on) {
     if (gate.classList.contains('show') === on) return;
     gate.classList.toggle('show', on);
-    if (on) { closeSheet(); gEmail.focus(); }
+    if (on) { closeSheet(); gEmail.focus(); } else { gForm.reset(); setJoining(false); gNote.textContent = ''; }
   }
+
+  /* ---------- choosing a password ---------- */
+  function passwordScreen(fromEmail) {
+    const pass = el('input', { type: 'password', autocomplete: 'new-password', required: true });
+    const err = el('p', { class: 'error', role: 'alert' });
+    openSheet('New password',
+      el('p', {}, fromEmail ? 'Choose a new password for your account.' : 'Set a password so you can sign in without waiting for an email.'),
+      el('form', { onsubmit: async e => { e.preventDefault(); try { await B.setPassword(pass.value); accountScreen('Password saved.'); } catch (x) { fail(err, x); } } },
+        el('label', { class: 'field' }, el('span', {}, `New password, ${B.minPassword} characters or more`), pass), err,
+        el('div', { class: 'row' }, el('button', { class: 'btn solid', type: 'submit' }, 'Save password'),
+          !fromEmail && el('button', { class: 'btn', type: 'button', onclick: () => accountScreen() }, 'Cancel'))));
+  }
+  B.onRecovery(() => passwordScreen(true));
 
   /* ---------- account ---------- */
   const statusWord = { pending: 'Waiting for review', approved: 'In the library', rejected: 'Not accepted' };
@@ -240,6 +268,8 @@
         el('label', { class: 'field wide' }, el('span', {}, 'Introduce yourself'), bio),
         el('label', { class: 'field' }, el('span', {}, 'Portfolio or website (optional)'), link),
         err, el('div', { class: 'row' }, el('button', { class: 'btn', type: 'submit' }, 'Save'), el('button', { class: 'btn', type: 'button', onclick: () => personScreen(u.id) }, 'See my intro board'))),
+      el('h3', {}, 'Password'),
+      el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => passwordScreen(false) }, 'Set or change my password')),
       el('h3', {}, 'Your uploads', el('small', {}, String(mine.length))),
       mine.length
         ? el('div', { class: 'cards' }, mine.map(a => card(a,

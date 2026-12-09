@@ -14,6 +14,11 @@
   const ok = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
   const TOPICS = ['Ideas', 'Questions', 'Requests', 'Show your work'];
   const safeLink = v => { v = String(v || '').trim().slice(0, 200); if (!v) return ''; if (!/^https?:\/\//i.test(v)) v = 'https://' + v; if (!/^https?:\/\/[^\s\/]+\.[^\s]+$/i.test(v)) throw new Error('That link does not look like a web address.'); try { return new URL(v).href; } catch { throw new Error('That link does not look like a web address.'); } };
+  const MIN_PASSWORD = 8;
+  const mail = v => { v = String(v || '').trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) throw new Error('That does not look like an email address.'); return v; };
+  const friendly = m => /security purposes/i.test(m) ? 'An email was just sent to this address. Wait a minute before asking for another.'
+                      : /rate limit/i.test(m) ? 'The library has sent as many emails as it can for now. Please try again in an hour.'
+                      : /error sending/i.test(m) ? 'The email could not be sent. Please try again shortly.' : m;
   const uuid = id => String(id).replace(/^c:/, '');   // canvas ids carry a prefix so they never clash with built-in assets
 
   /* ---------- who is signed in ---------- */
@@ -32,7 +37,12 @@
   let ready = loadMe();
   const notify = async () => { ready = loadMe(); await ready; listeners.forEach(fn => fn(me)); };
   // Supabase asks that no further calls are awaited inside this callback, hence the timeout.
-  sb.auth.onAuthStateChange(event => { if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') setTimeout(notify, 0); });
+  let recovering = /[#&]type=recovery/.test(location.hash);
+  const recoveryListeners = new Set();
+  sb.auth.onAuthStateChange(event => {
+    if (event === 'PASSWORD_RECOVERY') { recovering = true; setTimeout(async () => { await notify(); recoveryListeners.forEach(fn => fn()); }, 0); }
+    else if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') setTimeout(notify, 0);
+  });
   const need = async () => { await ready; if (!me) throw new Error('Sign in first.'); return me; };
 
   /* ---------- file links: uploads sit in private storage, so each needs a short-lived link ---------- */
@@ -55,31 +65,68 @@
     user: async () => { await ready; return me; },
     onChange: fn => { listeners.add(fn); },
 
-    // Sends a sign-in link by email. Nothing is signed in until the link is opened.
-    async signInEmail(email, code, profile) {
-      email = String(email).trim().toLowerCase();
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('That does not look like an email address.');
-      const options = { emailRedirectTo: here(), shouldCreateUser: false };
-      if (profile) {
-        const name = clip(profile.name, 60), college = clip(profile.college, 80), year = clip(profile.year, 30), invite = clip(code, 20).toUpperCase();
-        if (!invite) throw new Error('Enter your invite code.');
-        if (!name) throw new Error('Tell us your name.');
-        if (!ROLES.includes(profile.role)) throw new Error('Tell us whether you are an architect or a student.');
-        if (profile.role === 'Architecture student' && (!college || !year)) throw new Error('Students: add your college and your year.');
-        if (!ok(await sb.rpc('check_invite', { invite_code: invite }))) throw new Error('That invite code is not valid, or it has already been used.');
-        options.shouldCreateUser = true;
-        options.data = { invite, name, role: profile.role, year: profile.role === 'Architecture student' ? year : '', college };
+    // ---- signing in ----
+    // Passwords are checked and stored (scrambled) by the account service; this page never keeps them.
+    minPassword: MIN_PASSWORD,
+
+    async signIn(email, password) {
+      email = mail(email); if (!password) throw new Error('Enter your password.');
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (!error) return;
+      if (/not confirmed/i.test(error.message)) throw new Error('Confirm your email first: open the link we sent when you joined.');
+      if (/invalid login/i.test(error.message)) throw new Error('That email and password do not match. If you never set a password, use "Email me a link instead".');
+      throw new Error(friendly(error.message));
+    },
+
+    // Joining needs an unused invite code. The new member confirms their email once, by link.
+    async join(email, password, code, profile) {
+      email = mail(email); profile = profile || {};
+      const name = clip(profile.name, 60), college = clip(profile.college, 80), year = clip(profile.year, 30), invite = clip(code, 20).toUpperCase();
+      if (String(password || '').length < MIN_PASSWORD) throw new Error(`Choose a password of at least ${MIN_PASSWORD} characters.`);
+      if (!invite) throw new Error('Enter your invite code.');
+      if (!name) throw new Error('Tell us your name.');
+      if (!ROLES.includes(profile.role)) throw new Error('Tell us whether you are an architect or a student.');
+      if (profile.role === 'Architecture student' && (!college || !year)) throw new Error('Students: add your college and your year.');
+      if (!ok(await sb.rpc('check_invite', { invite_code: invite }))) throw new Error('That invite code is not valid, or it has already been used.');
+      const { data, error } = await sb.auth.signUp({ email, password, options: {
+        emailRedirectTo: here(), data: { invite, name, role: profile.role, year: profile.role === 'Architecture student' ? year : '', college } } });
+      if (error) {
+        if (/database error/i.test(error.message)) throw new Error('That invite code is not valid, or it has already been used.');
+        if (/already registered|already exists/i.test(error.message)) throw new Error('This email is already a member. Choose Sign in.');
+        throw new Error(friendly(error.message));
       }
-      const { error } = await sb.auth.signInWithOtp({ email, options });
+      // the service answers an already-used email with a blank stand-in rather than an error
+      if (data.user && Array.isArray(data.user.identities) && !data.user.identities.length) throw new Error('This email is already a member. Choose Sign in.');
+      return data.session ? {} : { confirm: true, email };
+    },
+
+    // A one-time sign-in link, for members who would rather not type a password.
+    async sendLink(email) {
+      email = mail(email);
+      const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: here(), shouldCreateUser: false } });
       if (error) {
         if (/signups? not allowed|not found/i.test(error.message)) throw new Error('This email is not a member yet. Choose Join and enter your invite code.');
-        if (/security purposes/i.test(error.message)) throw new Error('A sign-in email was just sent to this address. Wait a minute before asking for another.');
-        if (/rate limit/i.test(error.message)) throw new Error('The library has sent as many sign-in emails as it can for now. Please try again in an hour.');
-        if (/database error/i.test(error.message)) throw new Error('That invite code is not valid, or it has already been used.');
-        throw new Error(error.message);
+        throw new Error(friendly(error.message));
       }
       return { sent: true, email };
     },
+
+    async resetPassword(email) {
+      email = mail(email);
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: here() });
+      if (error) throw new Error(friendly(error.message));
+      return { sent: true, email };
+    },
+    async setPassword(password) {
+      await need();
+      if (String(password || '').length < MIN_PASSWORD) throw new Error(`Choose a password of at least ${MIN_PASSWORD} characters.`);
+      const { error } = await sb.auth.updateUser({ password });
+      if (error) throw new Error(/different from the old/i.test(error.message) ? 'That is already your password. Choose a different one.' : friendly(error.message));
+      recovering = false;
+    },
+    // Called when someone arrives from a "choose a new password" email.
+    onRecovery: fn => { recoveryListeners.add(fn); if (recovering) fn(); },
+
     async signInGoogle() { ok(await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: here() } })); },
     async signOut() { await sb.auth.signOut(); },
 

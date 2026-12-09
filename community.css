@@ -138,3 +138,12 @@ html.locked body > :not(.gate) { visibility:hidden; }
 .name { border:0; background:none; padding:0; color:var(--ink); text-decoration:underline; text-underline-offset:3px; }
 .post .name + .name, .post .quiet > .name:last-child:not(:first-child) { margin-left:1em; color:var(--mid); }
 .sheet .tabs { flex-wrap:wrap; }
+
+/* sign-in extras */
+.gate .notice, .sheet .notice { border-left:4px solid var(--ink); padding-left:10px; }
+.gate .notice:empty, .sheet .notice:empty { display:none; }
+.alt { display:flex; flex-wrap:wrap; gap:6px 22px; margin-top:4px; }
+.alt[hidden] { display:none; }
+.alt .name { color:var(--mid); }
+.alt .name:hover { color:var(--ink); }
+.sheet input[type="password"] { width:100%; padding:7px 0; border:0; border-bottom:1.5px solid var(--ink); background:none; outline:none; border-radius:0; font-size:17px; }
