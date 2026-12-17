@@ -95,7 +95,7 @@
   @media (max-width:900px) { #modes { top:auto; bottom:22px; } #help, #map { display:none; } #tray { bottom:74px; max-width:calc(100vw - 30px); } }
   @media (prefers-reduced-motion:reduce) { .it, body, .L1, .L2, #index.show { transition:none; animation:none; } }
 </style>
-<link rel="stylesheet" href="community.css?v=16">
+<link rel="stylesheet" href="community.css?v=17">
 </head>
 <body>
 
@@ -184,7 +184,9 @@
   let bounds = { x0: 0, y0: 0, x1: 1, y1: 1 };
   const selected = new Set();
   const filtered = () => !!(query || scope);
-  const canArrange = () => mode === 'library' && !filtered();
+  const phone = matchMedia('(max-width: 700px)');
+  const grid = () => phone.matches && mode === 'library';
+  const canArrange = () => !phone.matches && mode === 'library' && !filtered();
 
   const groupBy = (list, fn) => { const m = new Map(); for (const x of list) { const k = fn(x); (m.get(k) || m.set(k, []).get(k)).push(x); } return m; };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -197,6 +199,25 @@
   const label = (cls, text, n, x, y, width) => labels.push({ cls, text, n, x, y, width });
 
   function layLibrary() {
+    if (grid()) {
+      let y = 0;
+      for (const [col, group] of groupBy(shown, i => i.col)) {
+        label('L1', col, group.length, 0, y, 660);
+        y += 90;
+        for (const [cat, assets] of groupBy(group, i => i.cat)) {
+          label('L2', cat, assets.length, 0, y, 660);
+          y += 52;
+          assets.forEach((it, j) => {
+            it.cx = 110 + j % 3 * 220;
+            it.cy = y + 100 + Math.floor(j / 3) * 200;
+            it.s = Math.min(180 / it.bw, 170 / it.bh);
+            it.r = 0;
+          });
+          y += Math.ceil(assets.length / 3) * 200 + 35;
+        }
+      }
+      return;
+    }
     const stack = filtered();
     let cx = 0, cy = 0;
     for (const [col, its] of groupBy(shown, i => i.col)) {
@@ -329,6 +350,13 @@
   const draw = () => { if (!raf) raf = requestAnimationFrame(sync); };
   function sync() {
     raf = 0;
+    if (grid() && shown.length && view.k <= gridScale() + .0001) {
+      view.x = (stage.clientWidth - 660 * view.k) / 2;
+      const top = $('tools').getBoundingClientRect().bottom + 18;
+      view.y = clamp(view.y, Math.min(top, $('tray').classList.contains('show')
+        ? $('tray').getBoundingClientRect().top - bounds.y1 * view.k - 24
+        : $('modes').getBoundingClientRect().top - bounds.y1 * view.k - 24), top);
+    }
     const W = stage.clientWidth, H = stage.clientHeight, k = view.k;
     world.style.transform = `translate(${view.x}px,${view.y}px) scale(${k})`;
     world.style.setProperty('--inv', 1 / k);
@@ -386,14 +414,21 @@
   function fitRect(x0, y0, x1, y1, pad = 0.9, ms) {
     const W = stage.clientWidth, H = stage.clientHeight; if (!W || !H) return;
     // keep clear of the title block at the top and the tray at the bottom
-    const top = 108, bottom = 44, side = 28, aw = Math.max(50, W - side * 2), ah = Math.max(50, H - top - bottom);
+    const top = phone.matches ? $('tools').getBoundingClientRect().bottom + 12 : 108;
+    const bottom = phone.matches ? H - ($('tray').classList.contains('show') ? $('tray') : $('modes')).getBoundingClientRect().top + 10 : 44;
+    const side = phone.matches ? 14 : 28, aw = Math.max(50, W - side * 2), ah = Math.max(50, H - top - bottom);
     const k = clamp(Math.min(aw / (x1 - x0), ah / (y1 - y0)) * pad, 0.02, 12);
     flyTo(side + aw / 2 - (x0 + x1) / 2 * k, top + ah / 2 - (y0 + y1) / 2 * k, k, ms);
   }
-  const fitAll = ms => { if (shown.length) fitRect(bounds.x0, bounds.y0, bounds.x1, bounds.y1, 0.96, ms); };
+  const gridScale = () => (stage.clientWidth - 32) / 660;
+  const fitAll = ms => {
+    cancelAnimationFrame(glide);
+    if (grid()) return flyTo(16, $('tools').getBoundingClientRect().bottom + 18, gridScale(), 0);
+    if (shown.length) fitRect(bounds.x0, bounds.y0, bounds.x1, bounds.y1, 0.96, ms);
+  };
   function zoomAt(sx, sy, f) {
     cancelAnimationFrame(anim);
-    const k = clamp(view.k * f, 0.02, 12), r = k / view.k;
+    const k = clamp(view.k * f, grid() ? gridScale() : 0.02, 12), r = k / view.k;
     view.x = sx - (sx - view.x) * r; view.y = sy - (sy - view.y) * r; view.k = k; draw();
   }
 
@@ -468,13 +503,28 @@
   let drag = null, glide = 0;
   const tip = $('tip');
   const hitAt = e => { const t = document.elementFromPoint(e.clientX, e.clientY); return t && t.closest && t.closest('.it'); };
+  const fingers = new Map();
+  let pinch;
   stage.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch') {
+      stage.setPointerCapture(e.pointerId);
+      fingers.set(e.pointerId, e);
+      if (fingers.size > 1) {
+        drag = null;
+        stage.classList.remove('panning');
+        const [a,b] = fingers.values();
+        pinch = { x:(a.clientX+b.clientX)/2, y:(a.clientY+b.clientY)/2,
+          distance:Math.max(1, Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)), start:{...view} };
+        return;
+      }
+    }
     if (e.button !== 0 && e.button !== 1) return;
     cancelAnimationFrame(anim); cancelAnimationFrame(glide); tip.style.display = 'none';
     $('help').style.display = 'none'; // the hint has done its job once you touch the canvas
     const hit = e.button === 0 && e.target.closest('.it'), add = e.shiftKey || e.ctrlKey || e.metaKey;
     drag = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, moved: false, mode: 'pan', px: e.clientX, py: e.clientY, pt: e.timeStamp, velx: 0, vely: 0 };
-    if (hit) {
+    if (hit && e.pointerType === 'touch') drag.tap = +hit.dataset.i;
+    else if (hit) {
       const i = +hit.dataset.i;
       drag.hit = i; drag.wasSel = selected.has(i); drag.add = add;
       if (!drag.wasSel) { if (!add) clearSel(); setSel(i, true); tray(); }
@@ -484,6 +534,20 @@
     stage.setPointerCapture(e.pointerId);
   });
   stage.addEventListener('pointermove', e => {
+    if (e.pointerType === 'touch') {
+      if (!fingers.has(e.pointerId)) return;
+      fingers.set(e.pointerId, e);
+      if (pinch) {
+        if (fingers.size < 2) return;
+        const [a,b] = fingers.values();
+        const ratio = Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY) / pinch.distance;
+        view.k = clamp(pinch.start.k * ratio, grid() ? gridScale() : .02, 12);
+        view.x = (a.clientX+b.clientX)/2 - (pinch.x-pinch.start.x)*view.k/pinch.start.k;
+        view.y = (a.clientY+b.clientY)/2 - (pinch.y-pinch.start.y)*view.k/pinch.start.k;
+        draw();
+        return;
+      }
+    }
     if (!drag) {
       const h = hitAt(e);
       if (!h) { tip.style.display = 'none'; return; }
@@ -510,6 +574,8 @@
     }
   });
   const end = e => {
+    fingers.delete(e.pointerId);
+    if (!fingers.size) pinch = null;
     if (!drag) return;
     const d = drag; drag = null;
     stage.classList.remove('panning', 'marq'); marquee.style.display = 'none';
@@ -530,7 +596,8 @@
       for (const [j] of d.start) custom[items[j].id] = [Math.round(items[j].cx), Math.round(items[j].cy)];
       store(POS_KEY, custom); $('reset').hidden = false; draw();
     } else if (!d.moved) {
-      if (d.hit === undefined) { if (d.mode !== 'marq') clearSel(); }
+      if (d.tap !== undefined) { clearSel(); setSel(d.tap, true); tray(); }
+      else if (d.hit === undefined) { if (d.mode !== 'marq') clearSel(); }
       else if (d.wasSel) {
         if (d.add) setSel(d.hit, false); else for (const i of [...selected]) if (i !== d.hit) setSel(i, false);
         tray();
@@ -604,7 +671,14 @@
     setTimeout(() => arrange(900, true), 60);
   };
   // the page can load while its pane has no size yet: start once it does
-  new ResizeObserver(() => { started ? draw() : start(); }).observe(stage);
+  let lastWidth = stage.clientWidth;
+  new ResizeObserver(() => {
+    const width = stage.clientWidth;
+    if (!started) start();
+    else if (width !== lastWidth && (phone.matches || lastWidth <= 700)) arrange(0);
+    else draw();
+    lastWidth = width;
+  }).observe(stage);
   start();
 
   /* ---------- what the community layer may do to the canvas ---------- */
