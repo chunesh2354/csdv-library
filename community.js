@@ -132,7 +132,11 @@
   const YEARS = ['1st year', '2nd year', '3rd year', '4th year', '5th year', 'Postgraduate'];
   // the "who are you" questions, used when joining and again on the account screen
   let collegeFieldId = 0;
-  function universityField(input, label, role, invitation) {
+  let directory;
+  const collegeDirectory = () => directory ||= fetch('./colleges.json?v=1')
+    .then(r => { if (!r.ok) throw Error(); return r.json(); })
+    .catch(() => { directory = null; return []; });
+  function universityField(input, label, invitation) {
     const id = 'university-' + ++collegeFieldId;
     const list = el('div', { id, role:'listbox', 'aria-label':'Matching universities', class:'universities', hidden:true });
     input.id = id + '-input';
@@ -153,12 +157,18 @@
     function search() {
       close();
       const term = input.value.trim().replace(/\s+/g,' ');
-      if (term.length < 2 || role.value !== 'Architecture student') return;
       const request = revision;
       timer = setTimeout(async () => {
-        let names;
-        try { names = await B.universities(term, invitation()); }
-        catch { return; } // Keep manual entry available offline.
+        const [schools, existing] = await Promise.all([collegeDirectory(),
+          term.length < 2 ? [] : B.universities(term, invitation()).catch(()=>[])]);
+        const q = term.toLowerCase();
+        const unique = new Map();
+        for (const name of [...existing, ...schools]) {
+          const key = name.toLowerCase();
+          if (key.includes(q) || (q==='lpu' && key==='lovely professional university')) unique.set(key,name);
+        }
+        const names = [...unique.values()].sort((a,b) =>
+          Number(b.toLowerCase().startsWith(q))-Number(a.toLowerCase().startsWith(q)));
         if (request !== revision || document.activeElement !== input || !names?.length) return;
         names.forEach((name, i) => list.append(el('div', {
           role:'option', id:id + '-' + i, 'aria-selected':'false',
@@ -166,12 +176,12 @@
         }, name)));
         list.hidden = false;
         input.setAttribute('aria-expanded','true');
-      }, 180);
+      }, term ? 150 : 0);
     }
     input.addEventListener('input', search);
     input.addEventListener('focus', search);
     input.addEventListener('blur', close);
-    role.addEventListener('change', close);
+    input.addEventListener('click', () => { if (list.hidden) search(); });
     input.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
         if (!list.hidden) { e.preventDefault(); e.stopPropagation(); }
@@ -191,21 +201,27 @@
     close();
     return el('div',{class:'field'},el('label',{for:input.id},label),input,list);
   }
-  function whoFields(v = {}, invitation = () => '') {
+  function whoFields(v = {}, invitation = () => '', own = true) {
     const name = el('input', { type: 'text', name: 'name', autocomplete: 'name', maxlength: 60, value: v.name || '' });
     const role = el('select', { name: 'role' }, el('option', { value: '' }, 'Choose one'), B.roles.map(r => el('option', { value: r, selected: v.role === r }, r === 'Other' ? 'Something else' : r)));
     const year = el('select', { name: 'year' }, el('option', { value: '' }, 'Choose your year'), YEARS.map(y => el('option', { value: y, selected: v.year === y }, y)));
-    const college = el('input', { type: 'text', name: 'college', autocomplete: 'off', maxlength: 80, value: v.college || '' });
+    const college = el('input', { type: 'text', name: 'college', autocomplete: 'off', maxlength: 160, required:true,
+      placeholder:'Search or enter your college', value: v.college || '' });
+    const studios = el('textarea', { name:'studios', rows:2, maxlength:400, placeholder:'One office or studio per line' }, v.studios || '');
     const yearRow = el('label', { class: 'field' }, el('span', {}, 'Which year are you in?'), year);
-    const collegeLabel = el('span');
-    const sync = () => { const st = role.value === 'Architecture student'; yearRow.hidden = !st; collegeLabel.textContent = st ? 'Your college or university' : 'College you studied at, or your practice (optional)'; };
+    const collegeLabel = el('span',{},'College or university (required)');
+    const sync = () => { yearRow.hidden = role.value !== 'Architecture student'; };
     role.addEventListener('change', sync); sync();
     return { nodes: [
       el('label', { class: 'field' }, el('span', {}, 'Your name'), name),
       el('label', { class: 'field' }, el('span', {}, 'Are you an architect or an architecture student?'), role),
       yearRow,
-      universityField(college, collegeLabel, role, invitation)],
-      read: () => ({ name: name.value, role: role.value, year: year.value, college: college.value.trim().replace(/\s+/g,' ') }) };
+      universityField(college, collegeLabel, invitation),
+      own && el('label',{class:'field'},el('span',{},'Offices or studios where you’ve worked or interned (optional)'),studios,
+        el('small',{},'Private to your account.'))],
+      college, sync,
+      read: () => ({ name: name.value, role: role.value, year: year.value, college: college.value.trim().replace(/\s+/g,' '),
+        ...(own ? { studios:studios.value.trim() } : {}) }) };
   }
 
   // Keep invitations out of HTTP request URLs and email confirmation redirects.
@@ -242,6 +258,8 @@
       if (r && r.sent) gNote.textContent = `We sent a sign-in link to ${r.email}. Open it in this browser.`;
     }) }, 'Email me a link instead'));
   function setJoining(on) {
+    gWho.college.disabled = !on;
+    gWho.sync();
     joining = on; gJoinOnly.hidden = !on; gAlt.hidden = on; gErr.textContent = '';
     tabIn.setAttribute('aria-pressed', !on); tabJoin.setAttribute('aria-pressed', on);
     gIntro.textContent = on ? 'Joining is by invitation. Enter the code a member gave you and tell us a little about yourself.' : 'This library is for members. Sign in with your email and password.';
@@ -418,20 +436,20 @@
     const groups = new Map(), since = Date.now() - 30 * 86400000;
     for (const m of members) {
       const key = collegeKey(m);
-      if (!groups.has(key)) groups.set(key, {key, name:collegeName(m) || 'Not provided', count:0, recent:0, students:0});
+      if (!groups.has(key)) groups.set(key, {key, name:collegeName(m) || 'Not provided', count:0, recent:0, hasCollege:false});
       const group = groups.get(key);
       const label = collegeName(m);
       if (label && label < group.name) group.name = label;
       group.count++;
       if (m.joined >= since) group.recent++;
-      if (m.role === 'Architecture student') group.students++;
+      if (!m.legacyPractice && label) group.hasCollege = true;
     }
     return [...groups.values()].sort((a,b) => b.count - a.count || a.name.localeCompare(b.name));
   }
 
   async function adminMap() {
     const [{renderMap}, members, locations] = await Promise.all([
-      import('./college-map.js?v=1'), B.members(), B.collegeLocations()
+      import('./college-map.js?v=2'), B.members(), B.collegeLocations()
     ]);
     return [await renderMap(el, collegeGroups(members), locations,
       (key,city)=>B.placeCollege(key,city), college=>adminScreen('Members',{college}))];
@@ -439,8 +457,8 @@
 
   async function adminColleges() {
     const members = await B.members(), groups = collegeGroups(members);
-    const colleges = groups.filter(g => g.students && g.key !== '__missing__');
-    const other = groups.filter(g => !g.students && g.key !== '__missing__');
+    const colleges = groups.filter(g => g.hasCollege && g.key !== '__missing__');
+    const other = groups.filter(g => !g.hasCollege && g.key !== '__missing__');
     const missing = groups.find(g => g.key === '__missing__');
     const find = el('input', {type:'text', placeholder:'Search colleges or practices', 'aria-label':'Search colleges or practices'});
     const results = el('div', {class:'college-results'});
@@ -463,10 +481,10 @@
     render();
     return [
       el('div', {class:'stats'},
-        el('div',{},el('b',{},String(colleges.length)),'colleges with students'),
+        el('div',{},el('b',{},String(colleges.length)),'colleges represented'),
         el('div',{},el('b',{},String(members.length)),'total members'),
         el('div',{},el('b',{},String(missing?.count || 0)),'no college listed')),
-      el('p',{class:'quiet'},'Select a name to see its members. Counts use current profiles, including suspended accounts. The first list includes colleges named by students. Other members may have entered a practice instead.'),
+      el('p',{class:'quiet'},'Select a name to see its members. Counts use current profiles, including suspended accounts. Older entries that may refer to a practice are listed separately.'),
       el('label',{class:'field'},find), results];
   }
 
@@ -561,7 +579,7 @@
   }
 
   function editMemberScreen(m, back) {
-    const who = whoFields(m), err = el('p', { class: 'error', role: 'alert' });
+    const who = whoFields(m, undefined, false), err = el('p', { class: 'error', role: 'alert' });
     openSheet(m.name,
       el('p', { class: 'quiet' }, m.email),
       el('form', { onsubmit: async e => { e.preventDefault(); try { await B.editMember(m.id, who.read()); back(); } catch (x) { fail(err, x); } } },

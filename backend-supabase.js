@@ -47,7 +47,7 @@
     if (!session) return (me = null);
     const { data } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
     me = data && !data.suspended ? {
-      id: data.id, email: session.user.email, name: data.name, role: data.role, year: data.year, college: data.college,
+      id: data.id, email: session.user.email, studios: clip(session.user.user_metadata?.studios, 400), name: data.name, role: data.role, year: data.year, college: data.college,
       moderator: data.is_moderator, admin: data.is_admin, bio: data.bio || '', link: data.link || '', linkedin: data.linkedin || '',
     } : null;
     hasLinkedIn = !!data && 'linkedin' in data;   // false until the database has the LinkedIn column
@@ -121,15 +121,16 @@
     // Joining needs an unused invite code. The new member confirms their email once, by link.
     async join(email, password, code, profile) {
       email = mail(email); profile = profile || {};
-      const name = clip(profile.name, 60), college = clip(profile.college, 80), year = clip(profile.year, 30), invite = clip(code, 64).toUpperCase();
+      const name = clip(profile.name, 60), college = clip(profile.college, 160), year = clip(profile.year, 30), invite = clip(code, 64).toUpperCase();
       if (String(password || '').length < MIN_PASSWORD) throw new Error(`Choose a password of at least ${MIN_PASSWORD} characters.`);
       if (!invite) throw new Error('Enter your invite code.');
       if (!name) throw new Error('Tell us your name.');
       if (!ROLES.includes(profile.role)) throw new Error('Tell us whether you are an architect or a student.');
-      if (profile.role === 'Architecture student' && (!college || !year)) throw new Error('Students: add your college and your year.');
+      if (!college) throw new Error('Enter your college or university.');
+      if (profile.role === 'Architecture student' && !year) throw new Error('Students: add your college and your year.');
       const sender = await this.validateInvite(invite);
       const { data, error } = await sb.auth.signUp({ email, password, options: {
-        emailRedirectTo: here(), data: { invite: sender?.code || invite, name, role: profile.role, year: profile.role === 'Architecture student' ? year : '', college } } });
+        emailRedirectTo: here(), data: { invite: sender?.code || invite, name, role: profile.role, year: profile.role === 'Architecture student' ? year : '', college, studios: clip(profile.studios, 400) } } });
       if (error) {
         if (/database error/i.test(error.message)) {
           await this.validateInvite(invite);
@@ -173,15 +174,18 @@
     async signInGoogle() { ok(await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: here() } })); },
     async signOut() { await sb.auth.signOut(); },
 
-    async updateProfile({ name, role, year, college, bio, link, linkedin }) {
-      const u = await need(), next = { name: clip(name ?? u.name, 60), role: role ?? u.role, college: clip(college ?? u.college, 80),
+    async updateProfile({ name, role, year, college, studios, bio, link, linkedin }) {
+      const u = await need(), next = { name: clip(name ?? u.name, 60), role: role ?? u.role, college: clip(college ?? u.college, 160),
                                    bio: clip(bio ?? u.bio, 600), link: safeLink(link ?? u.link) };
       next.year = next.role === 'Architecture student' ? clip(year ?? u.year, 30) : '';
       if (!next.name) throw new Error('Give yourself a name.');
       if (!ROLES.includes(next.role)) throw new Error('Choose architect or student.');
-      if (next.role === 'Architecture student' && (!next.college || !next.year)) throw new Error('Students: add your college and your year.');
+      if (!next.college) throw new Error('Enter your college or university.');
+      if (next.role === 'Architecture student' && !next.year) throw new Error('Students: add your college and your year.');
       if (hasLinkedIn) next.linkedin = safeLinkedIn(linkedin ?? u.linkedin);
       else if (linkedin) throw new Error('LinkedIn links are not switched on yet. The administrator needs to run the latest database script.');
+      if (studios !== undefined && clip(studios,400) !== u.studios)
+        ok(await sb.auth.updateUser({ data: { studios:clip(studios,400) } }));
       ok(await sb.from('profiles').update(next).eq('id', u.id));
       await notify(); return me;
     },
@@ -400,8 +404,8 @@
     async editMember(id, { name, role, year, college }) {
       await need(); name = clip(name, 60); if (!name) throw new Error('A member needs a name.');
       if (!ROLES.includes(role)) throw new Error('Choose architect or student.');
-      if (role === 'Architecture student' && (!clip(college, 80) || !clip(year, 30))) throw new Error('Students need a college and a year.');
-      ok(await sb.rpc('admin_edit_member', { member: id, new_name: name, new_role: role, new_year: clip(year, 30), new_college: clip(college, 80) }));
+      if (role === 'Architecture student' && (!clip(college, 160) || !clip(year, 30))) throw new Error('Students need a college and a year.');
+      ok(await sb.rpc('admin_edit_member', { member: id, new_name: name, new_role: role, new_year: clip(year, 30), new_college: clip(college, 160) }));
       await notify();
     },
     async revokeInvites(id) { await need(); const n = ok(await sb.rpc('admin_revoke_invites', { member: id })); await notify(); return n; },
@@ -439,8 +443,9 @@
         total = page.count;
         rows.push(...batch);
       } while (rows.length < total);
+      const legacy = new Set(ok(await sb.rpc('legacy_practice_ids')));
       return rows.map(m => ({
-        id: m.id, name: m.name, email: m.email, role: m.role, year: m.year, college: m.college, joined: Date.parse(m.joined),
+        legacyPractice:legacy.has(m.id), id: m.id, name: m.name, email: m.email, role: m.role, year: m.year, college: m.college, joined: Date.parse(m.joined),
         invitedById: m.invited_by || null, invitedBy: m.invited_by_name || '', uploads: Number(m.uploads), invitesUsed: Number(m.invites_used), invitesTotal: Number(m.invites_total),
         moderator: m.is_moderator, admin: m.is_admin, suspended: m.suspended,
       }));

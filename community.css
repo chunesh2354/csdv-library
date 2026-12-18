@@ -65,6 +65,8 @@
 .gate .error:empty { display:none; }
 .gate input { width:100%; padding:7px 0; border:0; border-bottom:1.5px solid var(--ink); background:none; outline:none; border-radius:0; font-size:17px; }
 .gate input:focus-visible { border-bottom-width:3px; }
+.gate textarea { display:block; width:100%; padding:8px 0; font:inherit; font-size:16px; color:inherit; background:none; border:0; border-bottom:1.5px solid var(--ink); border-radius:0; resize:vertical; }
+.gate .field small, .sheet .field small { display:block; margin-top:5px; font-size:13px; }
 .gate input[name="invite"] { text-transform:uppercase; letter-spacing:.06em; }
 /* until the page knows who you are, show nothing of the library */
 html.locked body > :not(.gate) { visibility:hidden; }

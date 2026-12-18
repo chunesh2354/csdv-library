@@ -104,11 +104,12 @@
         if (!inv) throw new Error('That invite code is not valid.');
         if (inv.usedBy) throw new Error('That invite code has already been used.');
       }
-      const name = clip(profile.name, 60), college = clip(profile.college, 80), year = clip(profile.year, 30);
+      const name = clip(profile.name, 60), college = clip(profile.college, 160), year = clip(profile.year, 30);
       if (!name) throw new Error('Tell us your name.');
       if (!ROLES.includes(profile.role)) throw new Error('Tell us whether you are an architect or a student.');
-      if (profile.role === 'Architecture student' && (!college || !year)) throw new Error('Students: add your college and your year.');
-      const u = { id: uid('u_'), email, name, role: profile.role, year: profile.role === 'Architecture student' ? year : '', college,
+      if (!college) throw new Error('Enter your college or university.');
+      if (profile.role === 'Architecture student' && !year) throw new Error('Students: add your college and your year.');
+      const u = { id: uid('u_'), email, name, role: profile.role, year: profile.role === 'Architecture student' ? year : '', college, studios:clip(profile.studios,400), collegeOnly:true,
                   moderator: founder, admin: founder, suspended: false, invitedBy: inv ? inv.owner : null, created: Date.now(), pass: await scramble(email, password) };
       state.users[u.id] = u;
       if (inv) inv.usedBy = u.id;
@@ -143,14 +144,19 @@
     async signOut() { state.session = null; changed(); },
 
     roles: ROLES,
-    async updateProfile({ name, role, year, college, bio, link, linkedin }) {
+    async updateProfile({ name, role, year, college, studios, bio, link, linkedin }) {
       const u = need();
       if (linkedin !== undefined) u.linkedin = safeLinkedIn(linkedin);
       if (bio !== undefined) u.bio = clip(bio, 600);
       if (link !== undefined) u.link = safeLink(link);
       if (name !== undefined) { name = clip(name, 60); if (!name) throw new Error('Give yourself a name.'); u.name = name; }
       if (role !== undefined) { if (!ROLES.includes(role)) throw new Error('Choose architect or student.'); u.role = role; }
-      if (college !== undefined) u.college = clip(college, 80);
+      if (college !== undefined) {
+        if (!clip(college,160)) throw new Error('Enter your college or university.');
+        if (u.college !== clip(college,160)) u.collegeOnly = true;
+        u.college = clip(college,160);
+      }
+      if (studios !== undefined) u.studios = clip(studios,400);
       if (year !== undefined) u.year = u.role === 'Architecture student' ? clip(year, 30) : '';
       if (u.role === 'Architecture student' && (!u.college || !u.year)) throw new Error('Students: add your college and your year.');
       changed(); return u;
@@ -161,7 +167,7 @@
       const names = new Map();
       for (const u of Object.values(state.users)) {
         const label = (u.college || '').trim().replace(/\s+/g, ' ');
-        if (!u.suspended && u.role === 'Architecture student' && label.toLowerCase().includes(term.toLowerCase()))
+        if (!u.suspended && (u.collegeOnly || u.role === 'Architecture student') && label.toLowerCase().includes(term.toLowerCase()))
           names.set(label.toLowerCase(), label);
       }
       return [...names.values()].sort().slice(0, 6);
@@ -254,7 +260,7 @@
       needAdmin(); const m = state.users[id]; if (!m) throw new Error('That member no longer exists.');
       name = clip(name, 60); if (!name) throw new Error('A member needs a name.');
       if (!ROLES.includes(role)) throw new Error('Choose architect or student.');
-      m.name = name; m.role = role; m.college = clip(college, 80); m.year = role === 'Architecture student' ? clip(year, 30) : '';
+      m.name = name; m.role = role; m.college = clip(college, 160); m.year = role === 'Architecture student' ? clip(year, 30) : '';
       log('Edited a member', name); changed();
     },
     async revokeInvites(id) {
@@ -278,7 +284,7 @@
     async members() {
       needAdmin();
       return Object.values(state.users).map(m => ({
-        id: m.id, name: m.name, email: m.email, role: m.role || '', year: m.year || '', college: m.college || '',
+        legacyPractice:!m.collegeOnly && m.role !== 'Architecture student', id: m.id, name: m.name, email: m.email, role: m.role || '', year: m.year || '', college: m.college || '',
         joined: m.created || 0, invitedById: m.invitedBy || null, invitedBy: m.invitedBy ? (state.users[m.invitedBy] || {}).name || '' : '',
         uploads: state.assets.filter(a => a.owner === m.id).length,
         invitesUsed: state.invites.filter(i => i.owner === m.id && i.usedBy).length,

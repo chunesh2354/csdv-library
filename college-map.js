@@ -22,7 +22,7 @@ export async function renderMap(el, groups, locations, save, members) {
     const suffix = g.name.split(/[,–]/).pop().trim();
     const candidates = suffix!==g.name && suffix.length>=4
       ? cities.filter(c=>norm(c[1])===norm(suffix)) : [];
-    const auto = directory.get(norm(name)) || (g.students && candidates.length===1 ? candidates[0][0] : 0);
+    const auto = directory.get(norm(name)) || (g.hasCollege && candidates.length===1 ? candidates[0][0] : 0);
     return {...g,name,auto};
   });
   const cityOf = g=>byId.get(locations.get(g.key) ?? g.auto);
@@ -107,10 +107,10 @@ export async function renderMap(el, groups, locations, save, members) {
     query.focus();
   }
   function render() {
-    const colleges=rows.filter(g=>g.students || cityOf(g));
+    const colleges=rows.filter(g=>g.hasCollege || cityOf(g));
     const mapped=colleges.filter(cityOf);
     const q=search.value.toLowerCase().trim();
-    const matches=(mode.value==='other'?rows.filter(g=>!g.students && !cityOf(g)):colleges)
+    const matches=(mode.value==='other'?rows.filter(g=>!g.hasCollege && !cityOf(g)):colleges)
       .filter(g=>mode.value!=='missing'||!cityOf(g))
       .filter(g=>[g.name,g.key.slice(5),cityOf(g)?.name,cityOf(g)?.state].join(' ').toLowerCase().includes(q));
     const markers=new Map();
@@ -159,7 +159,7 @@ export async function renderMap(el, groups, locations, save, members) {
       el('div',{},el('div',{class:'geo-frame'},viewport,controls),
         el('div',{class:'geo-help'},'Pins show members per city. Select a pin for colleges, or a college name for members. Zoom in to drag.')),
       el('div',{class:'geo-side'},search,mode,caption,list)),
-    el('div',{class:'geo-help'},plural(missing,'member')+' without a college. Locations are approximate. Review non-student entries under Other colleges or practices.'),
+    el('div',{class:'geo-help'},plural(missing,'member')+' without a college. Locations are approximate. Review older entries under Other colleges or practices.'),
     el('div',{class:'geo-source'},'College names and cities from ',link('NASA India','https://www.nasaindia.co/AssociatedCollegesList/List'),
       ' · Adapted city data from ',link('GeoNames','https://www.geonames.org/'),' (',link('CC BY 4.0','https://creativecommons.org/licenses/by/4.0/'),') · ',
       link('DataMeet outline','https://github.com/datameet/maps/tree/master/Country'),' (CC0)'));
