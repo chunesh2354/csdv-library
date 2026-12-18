@@ -76,6 +76,24 @@
   }
 
   window.Backend = {
+    async foundingAdmin(action = 'status') {
+      return ok(await sb.rpc('founding_admin', { action }));
+    },
+    async foundingSeat() { return ok(await sb.rpc('my_founding_seat')); },
+    async validateInvite(code) {
+      if (/^personal:/i.test(code)) {
+        const sender = ok(await sb.rpc('invite_sender', { link_id: code.slice(9) }));
+        if (!sender?.code) throw new Error('This invitation is invalid or already used. Ask for a fresh link.');
+        return sender;
+      }
+      if (/^group:/i.test(code)) {
+        const state = ok(await sb.rpc('founding_status', { invite_code: code.slice(6) }));
+        if (state === 'open') return ok(await sb.rpc('invite_sender', { link_id: code.slice(6) }));
+        throw new Error(state === 'full' ? 'All 300 founding places are taken. Ask a member for a personal invite.'
+          : state === 'paused' ? 'Founding access is paused. Try again later.' : 'This link is no longer valid. Ask for a new invitation.');
+      }
+      if (!ok(await sb.rpc('check_invite', { invite_code: code }))) throw new Error('This invitation is invalid or already used. Ask for a fresh link.');
+    },
     preview: false,
     google: !!cfg.google,
     roles: ROLES,
@@ -100,17 +118,20 @@
     // Joining needs an unused invite code. The new member confirms their email once, by link.
     async join(email, password, code, profile) {
       email = mail(email); profile = profile || {};
-      const name = clip(profile.name, 60), college = clip(profile.college, 80), year = clip(profile.year, 30), invite = clip(code, 20).toUpperCase();
+      const name = clip(profile.name, 60), college = clip(profile.college, 80), year = clip(profile.year, 30), invite = clip(code, 64).toUpperCase();
       if (String(password || '').length < MIN_PASSWORD) throw new Error(`Choose a password of at least ${MIN_PASSWORD} characters.`);
       if (!invite) throw new Error('Enter your invite code.');
       if (!name) throw new Error('Tell us your name.');
       if (!ROLES.includes(profile.role)) throw new Error('Tell us whether you are an architect or a student.');
       if (profile.role === 'Architecture student' && (!college || !year)) throw new Error('Students: add your college and your year.');
-      if (!ok(await sb.rpc('check_invite', { invite_code: invite }))) throw new Error('That invite code is not valid, or it has already been used.');
+      const sender = await this.validateInvite(invite);
       const { data, error } = await sb.auth.signUp({ email, password, options: {
-        emailRedirectTo: here(), data: { invite, name, role: profile.role, year: profile.role === 'Architecture student' ? year : '', college } } });
+        emailRedirectTo: here(), data: { invite: sender?.code || invite, name, role: profile.role, year: profile.role === 'Architecture student' ? year : '', college } } });
       if (error) {
-        if (/database error/i.test(error.message)) throw new Error('That invite code is not valid, or it has already been used.');
+        if (/database error/i.test(error.message)) {
+          await this.validateInvite(invite);
+          throw new Error('Registration could not be completed. Please try again later.');
+        }
         if (/already registered|already exists/i.test(error.message)) throw new Error('This email is already a member. Choose Sign in.');
         throw new Error(friendly(error.message));
       }
@@ -164,7 +185,7 @@
 
     async invites() {
       await need();
-      return ok(await sb.rpc('my_invites')).map(i => ({ code: i.code, usedBy: i.used_by_name }));
+      return ok(await sb.rpc('my_share_links')).map(i => ({ code: 'personal:' + i.share_id, usedBy: i.used_by_name }));
     },
 
     // The database decides what you may see: approved assets, your own, and everything if you review.

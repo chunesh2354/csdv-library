@@ -147,6 +147,13 @@
       read: () => ({ name: name.value, role: role.value, year: year.value, college: college.value }) };
   }
 
+  // Keep invitations out of HTTP request URLs and email confirmation redirects.
+  let incoming = new URLSearchParams(location.hash.slice(1)).get('join') || '';
+  let senderName = '';
+  window.addEventListener('hashchange', () => {
+    if (location.hash.startsWith('#join=')) location.reload();
+  });
+  if (incoming) history.replaceState(null, '', location.pathname + location.search);
   const gEmail = el('input', { type: 'email', name: 'email', autocomplete: 'username', required: true, placeholder: 'you@example.com' });
   const gPass = el('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
   const gPassLabel = el('span');
@@ -180,12 +187,20 @@
     gPassLabel.textContent = on ? `Choose a password, ${B.minPassword} characters or more` : 'Password';
     gPass.setAttribute('autocomplete', on ? 'new-password' : 'current-password');
     gSubmit.textContent = on ? 'Join' : 'Sign in';
+    gCode.parentElement.hidden = !!incoming;
+    if (on && incoming) {
+      gIntro.replaceChildren(el('strong', {}, senderName ? senderName + ' invited you to join CSDV.' : 'You’re invited to CSDV.'),
+        ' ', /^group:/i.test(incoming)
+        ? 'The first 300 registrations through this link receive founding membership and 10 personal invites each.'
+        : 'Create your account to explore the library and meet other members.');
+    }
   }
   const gForm = el('form', { onsubmit: e => {
     e.preventDefault();
     attempt(async () => {
       if (!joining) return B.signIn(gEmail.value, gPass.value);
-      const r = await B.join(gEmail.value, gPass.value, gCode.value, gWho.read());
+      const r = await B.join(gEmail.value, gPass.value, incoming || gCode.value, gWho.read());
+      incoming = '';
       if (r && r.confirm) { gForm.reset(); setJoining(false); gNote.textContent = `Almost there. We sent a confirmation link to ${r.email}. Open it and you are in.`; }
     });
   } },
@@ -201,12 +216,24 @@
       el('div', { class: 'tabs' }, tabIn, tabJoin),
       gIntro, gForm,
       B.preview && el('p', { class: 'quiet' }, `Preview: to create the first member (the administrator), choose Join and use the invite code ${B.previewCode}.`)));
-  setJoining(false);
+  setJoining(!!incoming);
+  if (incoming && B.validateInvite) {
+    const original = incoming;
+    B.validateInvite(original).then(sender => {
+      if (original !== incoming || !sender?.name) return;
+      senderName = sender.name;
+      if (joining) setJoining(true);
+    }).catch(error => {
+      if (original !== incoming) return;
+      incoming = '';
+      if (joining) { setJoining(false); fail(gErr, error); }
+    });
+  }
   document.body.insertBefore(gate, note.isConnected ? note : null);
   function showGate(on) {
     if (gate.classList.contains('show') === on) return;
     gate.classList.toggle('show', on);
-    if (on) { closeSheet(); gEmail.focus(); } else { gForm.reset(); setJoining(false); gNote.textContent = ''; }
+    if (on) { closeSheet(); if (!incoming) gEmail.focus(); } else { incoming = ''; gForm.reset(); setJoining(false); gNote.textContent = ''; }
   }
 
   /* ---------- choosing a password ---------- */
@@ -234,6 +261,7 @@
     const u = await B.user(); if (!u) return;
     const reviewer = u.moderator || u.admin;
     const invites = await B.invites(), left = invites.filter(i => !i.usedBy).length;
+    const seat = B.foundingSeat && await B.foundingSeat().catch(() => null);
     const all = await B.assets(), mine = all.filter(a => a.owner === u.id), waiting = all.filter(a => a.status === 'pending').length;
     const favs = await B.favourites();
     const who = whoFields(u);
@@ -246,6 +274,7 @@
 
     openSheet(u.name,
       message && el('p', {}, message),
+      seat && el('p', {}, 'Founding member #' + String(seat).padStart(3,'0')),
       el('p', { class: 'quiet' }, [u.email, about(u)].filter(Boolean).join(' · ')),
       el('div', { class: 'row' },
         el('button', { class: 'btn solid', onclick: uploadScreen }, 'Upload assets'),
@@ -254,14 +283,10 @@
         el('button', { class: 'btn', disabled: !favs.length, onclick: () => { closeSheet(); L.setScope({ label: 'in your favourites', test: it => favSet.has(it.id) }); } }, `Show my favourites (${favs.length})`),
         el('button', { class: 'btn', onclick: () => B.signOut() }, 'Sign out')),
       el('h3', {}, 'Your invites', el('small', {}, `${left} of ${invites.length} left`)),
-      el('p', {}, 'Each code lets one person join. Send one to someone whose work you would like to see here.'),
-      el('div', { class: 'invites' }, invites.map(i => {
-        const copy = el('button', { class: 'btn', onclick: async () => {
-          try { await navigator.clipboard.writeText(i.code); copy.textContent = 'Copied'; } catch { copy.textContent = 'Could not copy'; }
-          setTimeout(() => { copy.textContent = 'Copy'; }, 1400);
-        } }, 'Copy');
-        return el('div', { class: 'invite' + (i.usedBy ? ' used' : '') }, el('code', {}, i.code),
-          i.usedBy ? el('span', {}, `Used by ${i.usedBy}`) : copy);
+      el('p', {}, 'Each link works once. Send a different link to each person. Links stay available until someone joins.'),
+      el('div', { class: 'invites' }, invites.map((i, index) => {
+        return el('div', { class: 'invite' + (i.usedBy ? ' used' : '') }, el('strong', {}, 'Invite ' + (index + 1)),
+          i.usedBy ? el('span', {}, `Used by ${i.usedBy}`) : shareInvite(i.code, u.name));
       })),
       el('h3', {}, 'Your intro board'),
       el('p', {}, 'This is what other members see when they open your name.'),
@@ -437,6 +462,43 @@
         el('div', { class: 'row' }, publish), pubNote]];
   }
 
+  function shareInvite(code, name) {
+    const url = location.origin + location.pathname + '#join=' + encodeURIComponent(code);
+    const message = name + ' invited you to join CSDV, a private architecture community with 800+ assets. ' + (code.startsWith('group:')
+      ? 'The first 300 members through this link get 10 personal invites each. Please keep this link in the group.'
+      : 'This personal link works once.');
+    const copy = el('button', { type:'button', class:'btn', onclick:async () => {
+      try { await navigator.clipboard.writeText(url); copy.textContent = 'Copied'; }
+      catch { window.prompt('Copy your invite link',url); }
+      setTimeout(() => { copy.textContent = 'Copy link'; },1800);
+    } }, 'Copy link');
+    const wa = el('button', { type:'button', class:'btn solid', onclick:() =>
+      window.open('https://wa.me/?text=' + encodeURIComponent(message + '\n' + url), '_blank', 'noopener,noreferrer')
+    }, 'WhatsApp');
+    return el('div', { class:'share-invite' }, wa, copy);
+  }
+  function foundingPanel(name) {
+    const panel = el('section', { class:'founding-panel' }, 'Checking founding access…');
+    async function update(action) {
+      panel.replaceChildren('Checking founding access…');
+      try {
+        const a = await B.foundingAdmin(action);
+        const full = a.claimed >= 300;
+        panel.replaceChildren(el('h3', {}, 'Founding access'),
+          el('p', {}, a.claimed + ' of 300 places claimed · ' + (full ? 'Full' : a.enabled ? 'Enabled' : 'Paused')),
+          el('p', {class:'quiet'}, 'Each registration gets 10 invites. Anyone with the group link can use it. Replacing it keeps the current count. Pausing all signups also pauses this link.'));
+        if (full) return;
+        if (a.enabled) panel.append(shareInvite('group:' + a.token, name));
+        panel.append(el('div',{class:'row'},
+          el('button',{type:'button',class:'btn',onclick:()=>update(a.enabled?'pause':'resume')}, a.enabled?'Pause link':'Resume link'),
+          el('button',{type:'button',class:'btn',onclick:()=>{
+            if (confirm('Invalidate the existing group link and create a new one?')) update('rotate');
+          }},'Replace link')));
+      } catch { panel.replaceChildren('Could not load founding access. Reopen Settings to retry.'); }
+    }
+    update('status');
+    return panel;
+  }
   async function adminSettings(u, guard) {
     const s = await B.settings();
     const name = el('input', { type: 'text', value: s.siteName, maxlength: 40 });
@@ -446,6 +508,7 @@
     const news = el('textarea', { rows: 3, maxlength: 300, placeholder: 'Leave empty for no banner' }, s.announcement);
     const done = el('p', { class: 'notice', role: 'status' });
     return [
+      ...(u.admin && B.foundingAdmin ? [foundingPanel(u.name)] : []),
       el('form', { onsubmit: guard(async e => {
         e.preventDefault(); done.textContent = '';
         await B.saveSettings({ siteName: name.value, invitesEach: each.value, maxUploadKb: size.value, signupsPaused: paused.checked, announcement: news.value });

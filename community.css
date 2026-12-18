@@ -73,7 +73,12 @@ html.locked body > :not(.gate) { visibility:hidden; }
 .invites { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:0 24px; }
 .invite { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:9px 0; border-top:1px solid var(--line); }
 .invite code { font:inherit; font-size:17px; font-weight:600; letter-spacing:.06em; }
-.invite .btn { padding:4px 10px; }
+.invite { flex-wrap:wrap; }
+.share-invite { display:flex; flex-wrap:wrap; gap:6px; }
+.share-invite .btn { min-height:44px; padding:6px 10px; }
+.founding-panel { margin-bottom:30px; }
+.founding-panel h3 { margin-top:0; }
+.founding-panel .row { margin-top:12px; }
 .invite.used code { text-decoration:line-through; color:var(--mid); font-weight:400; }
 .invite.used span { color:var(--mid); }
 
