@@ -415,7 +415,19 @@
     },
     async members() {
       await need();
-      return ok(await sb.rpc('admin_members')).map(m => ({
+      // Fetch beyond the API row cap in a stable order, including tied signup times.
+      const rows = [];
+      let total;
+      do {
+        const page = await sb.rpc('admin_members', {}, { count:'exact' })
+          .order('joined', { ascending:false }).order('id').range(rows.length, rows.length + 999);
+        const batch = ok(page);
+        if (page.count == null || (!batch.length && rows.length < page.count))
+          throw new Error('Could not load the complete member list. Please retry.');
+        total = page.count;
+        rows.push(...batch);
+      } while (rows.length < total);
+      return rows.map(m => ({
         id: m.id, name: m.name, email: m.email, role: m.role, year: m.year, college: m.college, joined: Date.parse(m.joined),
         invitedById: m.invited_by || null, invitedBy: m.invited_by_name || '', uploads: Number(m.uploads), invitesUsed: Number(m.invites_used), invitesTotal: Number(m.invites_total),
         moderator: m.is_moderator, admin: m.is_admin, suspended: m.suspended,

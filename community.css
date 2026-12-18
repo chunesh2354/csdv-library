@@ -115,6 +115,18 @@ html.locked body > :not(.gate) { visibility:hidden; }
 .table .quiet { font-size:13.5px; }
 .table tr.suspended td:not(:last-child) { opacity:.4; text-decoration:line-through; }
 .table tr[hidden] { display:none; }
+.college-results { max-width:820px; }
+.college-line { display:grid; width:100%; grid-template-columns:minmax(0,1fr) 7em 3.2em; gap:10px; align-items:center; text-align:right; padding:12px 0; font-variant-numeric:tabular-nums; }
+.college-line > :first-child { text-align:left; overflow-wrap:anywhere; }
+.college-line i { display:block; margin-top:6px; height:3px; background:currentColor; }
+button.college-line { border:0; border-top:1px solid var(--line); background:none; font-size:16px; min-height:48px; }
+button.college-line:hover, button.college-line:focus-visible { background:var(--ink); color:var(--paper); }
+.member-filters { display:flex; align-items:end; gap:16px; margin-bottom:16px; flex-wrap:wrap; }
+.member-filters .field { flex:1 1 280px; min-width:0; margin:0; }
+@media(max-width:600px) {
+  .college-line { grid-template-columns:minmax(0,1fr) 78px 40px; gap:6px; font-size:12px; }
+  .member-filters .field { flex-basis:100%; max-width:100%; }
+}
 
 /* members, intro boards, discussions */
 #social { display:flex; margin-top:12px; border:1.5px solid var(--ink); }

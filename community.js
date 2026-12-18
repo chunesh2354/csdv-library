@@ -375,9 +375,9 @@
     return b;
   };
   const saveFile = (text, name, type) => { const a = el('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
-  const ADMIN_TABS = ['Overview', 'Members', 'Content', 'Settings', 'Activity'];
+  const ADMIN_TABS = ['Overview', 'Colleges', 'Members', 'Content', 'Settings', 'Activity'];
 
-  async function adminScreen(tab) {
+  async function adminScreen(tab, filters = {}) {
     tab = ADMIN_TABS.includes(tab) ? tab : 'Overview';
     const u = await B.user(); if (!u || !u.admin) return accountScreen();
     const tabs = el('div', { class: 'tabs' }, ADMIN_TABS.map(t => el('button', { 'aria-pressed': String(t === tab), onclick: () => adminScreen(t) }, t)));
@@ -385,7 +385,7 @@
     const err = el('p', { class: 'error', role: 'alert' });
     const guard = fn => async (...a) => { try { await fn(...a); } catch (x) { fail(err, x); err.scrollIntoView({ block: 'center' }); } };
     let parts;
-    try { parts = await ({ Overview: adminOverview, Members: adminMembers, Content: adminContent, Settings: adminSettings, Activity: adminActivity })[tab](u, guard); }
+    try { parts = await ({ Overview: adminOverview, Colleges: adminColleges, Members: adminMembers, Content: adminContent, Settings: adminSettings, Activity: adminActivity })[tab](u, guard, filters); }
     catch (x) { parts = [el('p', { class: 'error' }, /function|relation|column|schema cache/i.test(x.message) ? 'This part needs the latest database script (schema-5-admin-controls.sql) to be run in Supabase first.' : x.message)]; }
     openSheet('Admin', tabs, err, parts, back);
   }
@@ -410,9 +410,64 @@
         : el('p', { class: 'quiet' }, 'No downloads recorded yet.')];
   }
 
-  async function adminMembers(u, guard) {
+  const cleanCollege = value => (value || '').trim().replace(/\s+/g, ' ');
+  const collegeKey = m => cleanCollege(m.college) ? 'name:' + cleanCollege(m.college).toLowerCase() : '__missing__';
+  function collegeGroups(members) {
+    const groups = new Map(), since = Date.now() - 30 * 86400000;
+    for (const m of members) {
+      const key = collegeKey(m);
+      if (!groups.has(key)) groups.set(key, {key, name:cleanCollege(m.college) || 'Not provided', count:0, recent:0, students:0});
+      const group = groups.get(key);
+      const label = cleanCollege(m.college);
+      if (label && label < group.name) group.name = label;
+      group.count++;
+      if (m.joined >= since) group.recent++;
+      if (m.role === 'Architecture student') group.students++;
+    }
+    return [...groups.values()].sort((a,b) => b.count - a.count || a.name.localeCompare(b.name));
+  }
+
+  async function adminColleges() {
+    const members = await B.members(), groups = collegeGroups(members);
+    const colleges = groups.filter(g => g.students && g.key !== '__missing__');
+    const other = groups.filter(g => !g.students && g.key !== '__missing__');
+    const missing = groups.find(g => g.key === '__missing__');
+    const find = el('input', {type:'text', placeholder:'Search colleges or practices', 'aria-label':'Search colleges or practices'});
+    const results = el('div', {class:'college-results'});
+    function render() {
+      const term = cleanCollege(find.value).toLowerCase();
+      results.replaceChildren();
+      for (const [title,items] of [['Colleges and universities',colleges],['Other colleges or practices',other],['No college listed',missing ? [missing] : []]]) {
+        const matches = items.filter(g => g.name.toLowerCase().includes(term));
+        if (!matches.length) continue;
+        const max = items[0].count;
+        results.append(el('h3', {}, title),
+          el('div', {class:'college-line quiet'}, el('span',{},'Name'), el('span',{},'Last 30 days'), el('span',{},'Total')),
+          ...matches.map(g => el('button', {class:'college-line', onclick:()=>adminScreen('Members',{college:g.key})},
+            el('span', {}, g.name, el('i',{style:'width:' + (100*g.count/max) + '%'})),
+            el('span', {}, String(g.recent)), el('strong', {}, String(g.count)))));
+      }
+      if (!results.childElementCount) results.append(el('p',{},'No matching colleges or practices.'));
+    }
+    find.addEventListener('input',render);
+    render();
+    return [
+      el('div', {class:'stats'},
+        el('div',{},el('b',{},String(colleges.length)),'colleges with students'),
+        el('div',{},el('b',{},String(members.length)),'total members'),
+        el('div',{},el('b',{},String(missing?.count || 0)),'no college listed')),
+      el('p',{class:'quiet'},'Select a name to see its members. Counts use current profiles, including suspended accounts. The first list includes colleges named by students. Other members may have entered a practice instead.'),
+      el('label',{class:'field'},find), results];
+  }
+
+  async function adminMembers(u, guard, filters) {
     const members = await B.members();
-    const redo = () => adminScreen('Members');
+    const groups = collegeGroups(members).sort((a,b)=>a.name.localeCompare(b.name));
+    const college = el('select', {'aria-label':'Filter by college'},
+      el('option',{value:''},'All members'),
+      groups.map(g=>el('option',{value:g.key, selected:g.key===filters.college},g.name + ' (' + g.count + ')')));
+    const current = () => ({college:college.value, query:find.value});
+    const redo = () => adminScreen('Members',current());
     const set = (m, change) => guard(async () => { await B.setMember(m.id, change); redo(); });
     const cell = (...kids) => el('td', {}, kids);
     const find = el('input', { type: 'text', placeholder: 'Find a member by name, email or college', 'aria-label': 'Find a member' });
@@ -425,7 +480,7 @@
         cell(el('div', { class: 'row' },
           m.admin ? el('span', { class: 'status approved' }, 'Administrator')
                   : el('button', { class: 'btn', onclick: set(m, { moderator: !m.moderator }) }, m.moderator ? 'Remove as reviewer' : 'Make reviewer'),
-          el('button', { class: 'btn', onclick: () => editMemberScreen(m) }, 'Edit'),
+          el('button', { class: 'btn', onclick: () => editMemberScreen(m, redo) }, 'Edit'),
           el('button', { class: 'btn', onclick: set(m, { moreInvites: 10 }) }, '10 more invites'),
           m.invitesTotal > m.invitesUsed && twoClick('Revoke unused invites', `Revoke ${m.invitesTotal - m.invitesUsed} codes?`, guard(async () => { await B.revokeInvites(m.id); redo(); })),
           !m.admin && el('button', { class: 'btn', onclick: set(m, { suspended: !m.suspended }) }, m.suspended ? 'Restore' : 'Suspend'),
@@ -433,7 +488,9 @@
       tr.dataset.find = `${m.name} ${m.email} ${m.college} ${m.role} ${m.year}`.toLowerCase();
       return tr;
     });
-    find.addEventListener('input', () => { const t = find.value.trim().toLowerCase(); for (const r of rows) r.hidden = !!t && !r.dataset.find.includes(t); });
+    find.value = filters.query || '';
+    const count = el('p',{class:'quiet',role:'status'});
+    const visible = () => members.filter((m,i)=>!rows[i].hidden);
 
     // who invited whom
     const kids = new Map(); for (const m of members) { const k = m.invitedById || ''; (kids.get(k) || kids.set(k, []).get(k)).push(m); }
@@ -445,36 +502,61 @@
     const csv = () => {
       const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
       const head = ['Name', 'Email', 'Role', 'Year', 'College', 'Joined', 'Invited by', 'Uploads', 'Invites used', 'Invites total', 'Reviewer', 'Administrator', 'Suspended'];
-      const lines = members.map(m => [m.name, m.email, m.role, m.year, m.college, m.joined ? new Date(m.joined).toISOString().slice(0, 10) : '', m.invitedBy, m.uploads, m.invitesUsed, m.invitesTotal, m.moderator ? 'yes' : '', m.admin ? 'yes' : '', m.suspended ? 'yes' : ''].map(q).join(','));
+      const lines = visible().map(m => [m.name, m.email, m.role, m.year, m.college, m.joined ? new Date(m.joined).toISOString().slice(0, 10) : '', m.invitedBy, m.uploads, m.invitesUsed, m.invitesTotal, m.moderator ? 'yes' : '', m.admin ? 'yes' : '', m.suspended ? 'yes' : ''].map(q).join(','));
       saveFile('\ufeff' + [head.map(q).join(','), ...lines].join('\r\n'), 'members.csv', 'text/csv');
     };
-    const emails = members.filter(m => !m.suspended).map(m => m.email);
-    const copy = el('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(emails.join(', ')); copy.textContent = 'Copied'; } catch { copy.textContent = 'Could not copy'; } setTimeout(() => { copy.textContent = 'Copy all emails'; }, 1400); } }, 'Copy all emails');
+    let emails = [];
+    const download = el('button',{class:'btn',onclick:csv},'Export results');
+    const copy = el('button', { class:'btn', onclick:async () => {
+      try { await navigator.clipboard.writeText(emails.join(', ')); copy.textContent='Copied'; }
+      catch { copy.textContent='Could not copy'; }
+      setTimeout(()=>{copy.textContent='Copy emails';},1400);
+    } }, 'Copy emails');
+    const email = el('a',{class:'btn'},'Email results');
+    const reset = el('button',{class:'btn',onclick:()=>{college.value=''; find.value=''; apply();}},'Clear filters');
+    const tree = el('div',{},el('h3',{},'Who invited whom'),el('ul',{class:'tree'},roots.map(branch)));
+    function apply() {
+      const term = cleanCollege(find.value).toLowerCase();
+      rows.forEach((r,i) => {
+        r.hidden = (!!college.value && collegeKey(members[i]) !== college.value) || !cleanCollege(r.dataset.find).includes(term);
+      });
+      const matches = visible();
+      count.textContent = matches.length + ' of ' + members.length + ' members shown';
+      emails = matches.filter(m=>!m.suspended && m.email).map(m=>m.email);
+      download.disabled = !matches.length;
+      copy.disabled = !emails.length;
+      email.hidden = !emails.length;
+      email.href = 'mailto:?bcc=' + encodeURIComponent(emails.join(','));
+      tree.hidden = !!(college.value || term);
+      reset.disabled = !tree.hidden;
+    }
+    college.addEventListener('change',apply);
+    find.addEventListener('input',apply);
+    apply();
 
     return [
       el('div', { class: 'stats' },
         el('div', {}, el('b', {}, String(members.length)), 'members'),
         el('div', {}, el('b', {}, String(members.filter(m => m.role === 'Architect').length)), 'architects'),
         el('div', {}, el('b', {}, String(members.filter(m => m.role === 'Architecture student').length)), 'students')),
-      el('div', { class: 'row' },
-        el('button', { class: 'btn', onclick: csv }, 'Export to a spreadsheet'), copy,
-        el('a', { class: 'btn', href: 'mailto:?bcc=' + encodeURIComponent(emails.join(',')) }, 'Email everyone')),
-      el('p', { class: 'quiet' }, 'Email everyone opens your own email app with every member in the hidden "Bcc" line, so members do not see each other’s addresses.'),
-      el('label', { class: 'field' }, find),
+      el('div',{class:'member-filters'},
+        el('label',{class:'field'},el('span',{},'College or practice'),college),
+        el('label',{class:'field'},el('span',{},'Search within results'),find),reset),
+      count, el('div',{class:'row'},download,copy,email),
+      el('p',{class:'quiet'},'Export includes the members shown. Email actions exclude suspended accounts and use Bcc in your email app.'),
       el('div', { class: 'table' }, el('table', {},
         el('thead', {}, el('tr', {}, ['Member', 'Who they are', 'Joined', 'Activity', ''].map(h => el('th', {}, h)))),
         el('tbody', {}, rows))),
-      el('h3', {}, 'Who invited whom'),
-      el('ul', { class: 'tree' }, roots.map(branch))];
+      tree];
   }
 
-  function editMemberScreen(m) {
+  function editMemberScreen(m, back) {
     const who = whoFields(m), err = el('p', { class: 'error', role: 'alert' });
     openSheet(m.name,
       el('p', { class: 'quiet' }, m.email),
-      el('form', { onsubmit: async e => { e.preventDefault(); try { await B.editMember(m.id, who.read()); adminScreen('Members'); } catch (x) { fail(err, x); } } },
+      el('form', { onsubmit: async e => { e.preventDefault(); try { await B.editMember(m.id, who.read()); back(); } catch (x) { fail(err, x); } } },
         who.nodes, err,
-        el('div', { class: 'row' }, el('button', { class: 'btn solid', type: 'submit' }, 'Save'), el('button', { class: 'btn', type: 'button', onclick: () => adminScreen('Members') }, 'Cancel'))));
+        el('div', { class: 'row' }, el('button', { class: 'btn solid', type: 'submit' }, 'Save'), el('button', { class: 'btn', type: 'button', onclick: back }, 'Cancel'))));
   }
 
   async function adminContent(u, guard) {
