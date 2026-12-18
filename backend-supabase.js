@@ -76,6 +76,9 @@
   }
 
   window.Backend = {
+    async universities(term, invitation) {
+      return ok(await sb.rpc('university_suggestions', { term, invitation }));
+    },
     async foundingAdmin(action = 'status') {
       return ok(await sb.rpc('founding_admin', { action }));
     },

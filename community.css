@@ -79,6 +79,10 @@ html.locked body > :not(.gate) { visibility:hidden; }
 .founding-panel { margin-bottom:30px; }
 .founding-panel h3 { margin-top:0; }
 .founding-panel .row { margin-top:12px; }
+.universities { border:1px solid var(--ink); max-height: min(224px, 35vh); overflow:auto; }
+.universities [role=option] { cursor:pointer; padding:11px 10px; min-height:44px; overflow-wrap:anywhere; }
+.universities [role=option] + [role=option] { border-top:1px solid var(--line); }
+.universities [aria-selected=true], .universities [role=option]:hover { background:var(--ink); color:var(--paper); }
 .invite.used code { text-decoration:line-through; color:var(--mid); font-weight:400; }
 .invite.used span { color:var(--mid); }
 

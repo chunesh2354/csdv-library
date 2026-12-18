@@ -130,21 +130,81 @@
   // be served only to signed-in members, or anyone with a direct link could still fetch them.
   const YEARS = ['1st year', '2nd year', '3rd year', '4th year', '5th year', 'Postgraduate'];
   // the "who are you" questions, used when joining and again on the account screen
-  function whoFields(v = {}) {
+  let collegeFieldId = 0;
+  function universityField(input, label, role, invitation) {
+    const id = 'university-' + ++collegeFieldId;
+    const list = el('div', { id, role:'listbox', 'aria-label':'Matching universities', class:'universities', hidden:true });
+    input.id = id + '-input';
+    input.setAttribute('role','combobox');
+    input.setAttribute('aria-autocomplete','list');
+    input.setAttribute('aria-controls',id);
+    let timer, revision = 0, active = -1;
+    const close = () => {
+      clearTimeout(timer);
+      revision++;
+      active = -1;
+      list.hidden = true;
+      list.replaceChildren();
+      input.setAttribute('aria-expanded','false');
+      input.removeAttribute('aria-activedescendant');
+    };
+    const choose = text => { input.value = text; input.focus(); close(); };
+    function search() {
+      close();
+      const term = input.value.trim().replace(/\s+/g,' ');
+      if (term.length < 2 || role.value !== 'Architecture student') return;
+      const request = revision;
+      timer = setTimeout(async () => {
+        let names;
+        try { names = await B.universities(term, invitation()); }
+        catch { return; } // Keep manual entry available offline.
+        if (request !== revision || document.activeElement !== input || !names?.length) return;
+        names.forEach((name, i) => list.append(el('div', {
+          role:'option', id:id + '-' + i, 'aria-selected':'false',
+          onmousedown:e => e.preventDefault(), onclick:() => choose(name)
+        }, name)));
+        list.hidden = false;
+        input.setAttribute('aria-expanded','true');
+      }, 180);
+    }
+    input.addEventListener('input', search);
+    input.addEventListener('focus', search);
+    input.addEventListener('blur', close);
+    role.addEventListener('change', close);
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        if (!list.hidden) { e.preventDefault(); e.stopPropagation(); }
+        return close();
+      }
+      if (list.hidden) return;
+      const items = list.children;
+      if (e.key === 'Enter' && active >= 0) { e.preventDefault(); return choose(items[active].textContent); }
+      if (!['ArrowUp','ArrowDown'].includes(e.key)) return;
+      e.preventDefault();
+      if (active >= 0) items[active].setAttribute('aria-selected','false');
+      active = e.key === 'ArrowDown' ? (active+1)%items.length : (active <= 0 ? items.length-1 : active-1);
+      items[active].setAttribute('aria-selected','true');
+      input.setAttribute('aria-activedescendant',items[active].id);
+      items[active].scrollIntoView({block:'nearest'});
+    });
+    close();
+    return el('div',{class:'field'},el('label',{for:input.id},label),input,list);
+  }
+  function whoFields(v = {}, invitation = () => '') {
     const name = el('input', { type: 'text', name: 'name', autocomplete: 'name', maxlength: 60, value: v.name || '' });
     const role = el('select', { name: 'role' }, el('option', { value: '' }, 'Choose one'), B.roles.map(r => el('option', { value: r, selected: v.role === r }, r === 'Other' ? 'Something else' : r)));
     const year = el('select', { name: 'year' }, el('option', { value: '' }, 'Choose your year'), YEARS.map(y => el('option', { value: y, selected: v.year === y }, y)));
-    const college = el('input', { type: 'text', name: 'college', autocomplete: 'organization', maxlength: 80, value: v.college || '' });
+    const college = el('input', { type: 'text', name: 'college', autocomplete: 'off', maxlength: 80, value: v.college || '' });
     const yearRow = el('label', { class: 'field' }, el('span', {}, 'Which year are you in?'), year);
     const collegeLabel = el('span');
-    const sync = () => { const st = role.value === 'Architecture student'; yearRow.hidden = !st; collegeLabel.textContent = st ? 'Your college' : 'College you studied at, or your practice (optional)'; };
+    const sync = () => { const st = role.value === 'Architecture student'; yearRow.hidden = !st; collegeLabel.textContent = st ? 'Your college or university' : 'College you studied at, or your practice (optional)'; };
     role.addEventListener('change', sync); sync();
     return { nodes: [
       el('label', { class: 'field' }, el('span', {}, 'Your name'), name),
       el('label', { class: 'field' }, el('span', {}, 'Are you an architect or an architecture student?'), role),
       yearRow,
-      el('label', { class: 'field' }, collegeLabel, college)],
-      read: () => ({ name: name.value, role: role.value, year: year.value, college: college.value }) };
+      universityField(college, collegeLabel, role, invitation)],
+      read: () => ({ name: name.value, role: role.value, year: year.value, college: college.value.trim().replace(/\s+/g,' ') }) };
   }
 
   // Keep invitations out of HTTP request URLs and email confirmation redirects.
@@ -159,7 +219,7 @@
   const gPassLabel = el('span');
   const gCode = el('input', { type: 'text', name: 'invite', autocomplete: 'off', spellcheck: 'false', placeholder: 'XXXX-XXXX', maxlength: 20 });
   const gErr = el('p', { class: 'error', role: 'alert' }), gNote = el('p', { class: 'notice', role: 'status' });
-  const gWho = whoFields();
+  const gWho = whoFields({}, () => incoming || gCode.value);
   const gJoinOnly = el('div', { hidden: true }, el('label', { class: 'field' }, el('span', {}, 'Invite code'), gCode), gWho.nodes);
   const gSubmit = el('button', { class: 'btn solid', type: 'submit' });
   const gIntro = el('p');

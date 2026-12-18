@@ -157,6 +157,15 @@
     },
 
     // ---- members and their intro boards ----
+    async universities(term) {
+      const names = new Map();
+      for (const u of Object.values(state.users)) {
+        const label = (u.college || '').trim().replace(/\s+/g, ' ');
+        if (!u.suspended && u.role === 'Architecture student' && label.toLowerCase().includes(term.toLowerCase()))
+          names.set(label.toLowerCase(), label);
+      }
+      return [...names.values()].sort().slice(0, 6);
+    },
     async people() {
       need();
       return Object.values(state.users).filter(m => !m.suspended).map(m => ({
