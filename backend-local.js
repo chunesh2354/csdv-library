@@ -273,6 +273,8 @@
       delete state.favs[id]; delete state.users[id];
       log('Removed a member', m.name); changed();
     },
+    async collegeLocations() { needAdmin(); return new Map(Object.entries(state.collegeLocations || {})); },
+    async placeCollege(key,city) { needAdmin(); (state.collegeLocations ||= {})[key] = city; save(); },
     async members() {
       needAdmin();
       return Object.values(state.users).map(m => ({

@@ -119,7 +119,8 @@
     sheet.classList.toggle('long', title.length > 22);
     body.replaceChildren(...nodes.flat().filter(Boolean));
     sheet.classList.add('show'); sheet.scrollTop = 0;
-    (body.querySelector('input:not([type=file]):not([type=checkbox])') || sheet.querySelector('header button')).focus();
+    (body.querySelector('.geo') ? sheet.querySelector('header button') :
+      body.querySelector('input:not([type=file]):not([type=checkbox])') || sheet.querySelector('header button')).focus({ preventScroll:true });
   }
   function closeSheet() { sheet.classList.remove('show'); body.replaceChildren(); }
   addEventListener('keydown', e => { if (e.key === 'Escape' && sheet.classList.contains('show')) { e.stopPropagation(); closeSheet(); } }, true);
@@ -375,7 +376,7 @@
     return b;
   };
   const saveFile = (text, name, type) => { const a = el('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
-  const ADMIN_TABS = ['Overview', 'Colleges', 'Members', 'Content', 'Settings', 'Activity'];
+  const ADMIN_TABS = ['Overview', 'Colleges', 'India map', 'Members', 'Content', 'Settings', 'Activity'];
 
   async function adminScreen(tab, filters = {}) {
     tab = ADMIN_TABS.includes(tab) ? tab : 'Overview';
@@ -385,7 +386,7 @@
     const err = el('p', { class: 'error', role: 'alert' });
     const guard = fn => async (...a) => { try { await fn(...a); } catch (x) { fail(err, x); err.scrollIntoView({ block: 'center' }); } };
     let parts;
-    try { parts = await ({ Overview: adminOverview, Colleges: adminColleges, Members: adminMembers, Content: adminContent, Settings: adminSettings, Activity: adminActivity })[tab](u, guard, filters); }
+    try { parts = await ({ Overview: adminOverview, Colleges: adminColleges, 'India map':adminMap, Members: adminMembers, Content: adminContent, Settings: adminSettings, Activity: adminActivity })[tab](u, guard, filters); }
     catch (x) { parts = [el('p', { class: 'error' }, /function|relation|column|schema cache/i.test(x.message) ? 'This part needs the latest database script (schema-5-admin-controls.sql) to be run in Supabase first.' : x.message)]; }
     openSheet('Admin', tabs, err, parts, back);
   }
@@ -411,20 +412,29 @@
   }
 
   const cleanCollege = value => (value || '').trim().replace(/\s+/g, ' ');
-  const collegeKey = m => cleanCollege(m.college) ? 'name:' + cleanCollege(m.college).toLowerCase() : '__missing__';
+  const collegeName = m => /^l\.?p\.?u\.?$/i.test(cleanCollege(m.college)) ? 'Lovely Professional University' : cleanCollege(m.college);
+  const collegeKey = m => collegeName(m) ? 'name:' + collegeName(m).toLowerCase() : '__missing__';
   function collegeGroups(members) {
     const groups = new Map(), since = Date.now() - 30 * 86400000;
     for (const m of members) {
       const key = collegeKey(m);
-      if (!groups.has(key)) groups.set(key, {key, name:cleanCollege(m.college) || 'Not provided', count:0, recent:0, students:0});
+      if (!groups.has(key)) groups.set(key, {key, name:collegeName(m) || 'Not provided', count:0, recent:0, students:0});
       const group = groups.get(key);
-      const label = cleanCollege(m.college);
+      const label = collegeName(m);
       if (label && label < group.name) group.name = label;
       group.count++;
       if (m.joined >= since) group.recent++;
       if (m.role === 'Architecture student') group.students++;
     }
     return [...groups.values()].sort((a,b) => b.count - a.count || a.name.localeCompare(b.name));
+  }
+
+  async function adminMap() {
+    const [{renderMap}, members, locations] = await Promise.all([
+      import('./college-map.js?v=1'), B.members(), B.collegeLocations()
+    ]);
+    return [await renderMap(el, collegeGroups(members), locations,
+      (key,city)=>B.placeCollege(key,city), college=>adminScreen('Members',{college}))];
   }
 
   async function adminColleges() {

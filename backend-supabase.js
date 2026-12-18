@@ -413,6 +413,18 @@
       ok(await sb.rpc('admin_remove_member', { member: id }));
       await notify();
     },
+    async collegeLocations() {
+      const locations = new Map();
+      for (let start = 0; ; start += 500) {
+        const page = ok(await sb.from('college_locations').select('college_key,city_id')
+          .order('college_key').range(start,start+499));
+        page.forEach(r=>locations.set(r.college_key,r.city_id));
+        if (page.length < 500) return locations;
+      }
+    },
+    async placeCollege(key,city) {
+      ok(await sb.from('college_locations').upsert({college_key:key,city_id:city}).select('city_id').single());
+    },
     async members() {
       await need();
       // Fetch beyond the API row cap in a stable order, including tied signup times.
