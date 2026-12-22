@@ -234,7 +234,7 @@
   const gEmail = el('input', { type: 'email', name: 'email', autocomplete: 'username', required: true, placeholder: 'you@example.com' });
   const gPass = el('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
   const gPassLabel = el('span');
-  const gCode = el('input', { type: 'text', name: 'invite', autocomplete: 'off', spellcheck: 'false', placeholder: 'XXXX-XXXX', maxlength: 20 });
+  const gCode = el('input', { type: 'text', name: 'invite', autocomplete: 'off', spellcheck: 'false', placeholder: 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX', maxlength: 64 });
   const gErr = el('p', { class: 'error', role: 'alert' }), gNote = el('p', { class: 'notice', role: 'status' });
   const gWho = whoFields({}, () => incoming || gCode.value);
   const gJoinOnly = el('div', { hidden: true }, el('label', { class: 'field' }, el('span', {}, 'Invite code'), gCode), gWho.nodes);
