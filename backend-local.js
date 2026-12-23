@@ -10,7 +10,7 @@
   const KEY = 'asset-community.v1';
   const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
   const state = Object.assign({ users: {}, session: null, assets: [], favs: {}, invites: [], threads: [], reports: [], featured: [], downloads: [], log: [],
-    settings: { siteName: 'Asset library', invitesEach: 10, maxUploadKb: 2048, signupsPaused: false, announcement: '' } }, load());
+    settings: { siteName: 'Asset library', invitesEach: 10, maxUploadKb: 2048, signupsPaused: false, uploadsPaused: true, announcement: '' } }, load());
   const TOPICS = ['Ideas', 'Questions', 'Requests', 'Show your work'];
   const safeLink = v => { v = String(v || '').trim().slice(0, 200); if (!v) return ''; if (!/^https?:\/\//i.test(v)) v = 'https://' + v; if (!/^https?:\/\/[^\s\/]+\.[^\s]+$/i.test(v)) throw new Error('That link does not look like a web address.'); try { return new URL(v).href; } catch { throw new Error('That link does not look like a web address.'); } };
   const INVITES_EACH = 10;   // the starting value; the live figure is state.settings.invitesEach
@@ -41,7 +41,7 @@
     const n = (x, lo, hi, what) => { x = Math.round(Number(x)); if (!(x >= lo && x <= hi)) throw new Error(`${what} must be between ${lo} and ${hi}.`); return x; };
     const siteName = clip(v.siteName, 40); if (!siteName) throw new Error('The site needs a name.');
     return { siteName, invitesEach: n(v.invitesEach, 0, 100, 'Invites per new member'), maxUploadKb: n(v.maxUploadKb, 50, 2048, 'Upload size limit'),
-             signupsPaused: !!v.signupsPaused, announcement: clip(v.announcement, 300) };
+             signupsPaused: !!v.signupsPaused, uploadsPaused: v.uploadsPaused !== false, announcement: clip(v.announcement, 300) };
   };
   const log = (action, detail = '') => { const u = me(); state.log.push({ at: Date.now(), actor: u ? u.id : null, action, detail: String(detail).slice(0, 400) }); };
   const needReviewer = () => { const u = need(); if (!canReview(u)) throw new Error('Only reviewers can do that.'); return u; };
@@ -314,6 +314,7 @@
     },
 
     async submit({ name, cat, svg, w, h, hue, lum, hex }) {
+      if (!need().admin && state.settings.uploadsPaused !== false) throw new Error('Uploads are closed for now.');
       const u = need();
       const a = { id: uid('c:'), owner: u.id, name: String(name).trim().slice(0, 80), cat: String(cat).trim().slice(0, 60),
                   status: 'pending', w, h, hue, lum, hex, bytes: new Blob([svg]).size, created: Date.now() };

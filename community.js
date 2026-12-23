@@ -3,6 +3,7 @@
 (() => {
   const B = window.Backend, L = window.Library;
   const $ = id => document.getElementById(id);
+  let canUpload = false;              // the administrator always can; members only while uploads are open in Settings
   let MAX_BYTES = 2 * 1024 * 1024;   // the administrator can lower this in Settings
   const MAX_FILES = 40;
 
@@ -356,7 +357,7 @@
       seat && el('p', {}, 'Founding member #' + String(seat).padStart(3,'0')),
       el('p', { class: 'quiet' }, [u.email, about(u)].filter(Boolean).join(' · ')),
       el('div', { class: 'row' },
-        el('button', { class: 'btn solid', onclick: uploadScreen }, 'Upload assets'),
+        canUpload && el('button', { class: 'btn solid', onclick: uploadScreen }, 'Upload assets'),
         u.admin && el('button', { class: 'btn', onclick: adminScreen }, 'Admin panel'),
         reviewer && el('button', { class: 'btn', onclick: reviewScreen }, `Review uploads (${waiting})`),
         el('button', { class: 'btn', disabled: !favs.length, onclick: () => { closeSheet(); L.setScope({ label: 'in your favourites', test: it => favSet.has(it.id) }); } }, `Show my favourites (${favs.length})`),
@@ -377,13 +378,13 @@
         err, el('div', { class: 'row' }, el('button', { class: 'btn', type: 'submit' }, 'Save'), el('button', { class: 'btn', type: 'button', onclick: () => personScreen(u.id) }, 'See my intro board'))),
       el('h3', {}, 'Password'),
       el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => passwordScreen(false) }, 'Set or change my password')),
-      el('h3', {}, 'Your uploads', el('small', {}, String(mine.length))),
+      (canUpload || mine.length > 0) && el('h3', {}, 'Your uploads', el('small', {}, String(mine.length))),
       mine.length
         ? el('div', { class: 'cards' }, mine.map(a => card(a,
             el('span', { class: 'status ' + a.status }, statusWord[a.status]),
             a.status === 'rejected' && a.reason && el('span', { class: 'why' }, `Reviewer’s note: ${a.reason}`),
             el('div', { class: 'row' }, el('button', { class: 'btn', onclick: async () => { await B.remove(a.id); accountScreen(); } }, 'Remove')))))
-        : el('p', { class: 'quiet' }, 'Nothing yet. Upload an SVG and it joins the library once a reviewer approves it.'),
+        : canUpload && el('p', { class: 'quiet' }, 'Nothing yet. Upload an SVG and it joins the library once a reviewer approves it.'),
       B.preview && [el('h3', {}, 'Preview controls'), el('div', { class: 'row' }, erase)]);
   }
 
@@ -675,13 +676,14 @@
     const each = el('input', { type: 'text', inputmode: 'numeric', value: s.invitesEach });
     const size = el('input', { type: 'text', inputmode: 'numeric', value: s.maxUploadKb });
     const paused = el('input', { type: 'checkbox', checked: s.signupsPaused });
+    const uploads = el('input', { type: 'checkbox', checked: !s.uploadsPaused });
     const news = el('textarea', { rows: 3, maxlength: 300, placeholder: 'Leave empty for no banner' }, s.announcement);
     const done = el('p', { class: 'notice', role: 'status' });
     return [
       ...(u.admin && B.foundingAdmin ? [foundingPanel(u.name)] : []),
       el('form', { onsubmit: guard(async e => {
         e.preventDefault(); done.textContent = '';
-        await B.saveSettings({ siteName: name.value, invitesEach: each.value, maxUploadKb: size.value, signupsPaused: paused.checked, announcement: news.value });
+        await B.saveSettings({ siteName: name.value, invitesEach: each.value, maxUploadKb: size.value, signupsPaused: paused.checked, uploadsPaused: !uploads.checked, announcement: news.value });
         done.textContent = 'Saved.';
       }) },
         el('h3', { style: 'margin-top:0' }, 'The site'),
@@ -691,6 +693,7 @@
         el('label', { class: 'field' }, el('span', {}, 'Invite codes given to each new member (0 to 100)'), each),
         el('label', { class: 'check' }, paused, el('span', {}, 'Pause joining. Existing members can still sign in, but invite codes stop working until you switch this off.')),
         el('h3', {}, 'Uploads'),
+        el('label', { class: 'check' }, uploads, el('span', {}, 'Let members upload. While this is off, only you can add assets. Assets already in the library stay.')),
         el('label', { class: 'field' }, el('span', {}, 'Largest SVG a member can upload, in KB (50 to 2048)'), size),
         done,
         el('div', { class: 'row' }, el('button', { class: 'btn solid', type: 'submit' }, 'Save settings'))),
@@ -711,6 +714,7 @@
   let lastCat = '';
 
   async function addFiles(files) {
+    if (!canUpload) return draft;
     for (const f of [...files]) {
       if (draft.filter(d => !d.error).length >= MAX_FILES) { draft.push({ file: f.name, error: `Only ${MAX_FILES} files can be sent at once.` }); break; }
       try {
@@ -726,6 +730,7 @@
   }
 
   function uploadScreen() {
+    if (!canUpload) return openSheet('Upload', el('p', {}, 'Uploads are closed for now.'));
     const good = () => draft.filter(d => !d.error);
     const consent = el('input', { type: 'checkbox' });
     const err = el('p', { class: 'error', role: 'alert' });
@@ -960,6 +965,8 @@
   const banner = el('div', { id: 'banner', role: 'status', hidden: true }, el('span'), el('button', { 'aria-label': 'Close announcement', onclick: () => { try { localStorage.setItem('asset-library.announcement-closed', banner.firstChild.textContent); } catch {} banner.hidden = true; } }, '✕'));
   document.body.append(banner);
   function applySettings(s, signedIn) {
+    canUpload = !!signedIn && (!!signedIn.admin || s.uploadsPaused === false);   // signedIn is the member, or null
+    $('upload').hidden = !canUpload;
     const name = s.siteName || 'Asset library';
     document.title = name; document.querySelector('#brand h1').textContent = name; gate.querySelector('h1').textContent = name;
     if (s.maxUploadKb) MAX_BYTES = s.maxUploadKb * 1024;
@@ -984,7 +991,7 @@
     const u = user = await B.user();
     showGate(!u);
     // the name, limits and banner; older databases without settings simply keep the defaults
-    try { applySettings(u ? await B.settings() : await B.publicSettings(), !!u); } catch { applySettings({}, !!u); }
+    try { applySettings(u ? await B.settings() : await B.publicSettings(), u); } catch { applySettings({}, u); }
     try { const f = await B.featured(); featSet.clear(); f.forEach(k => featSet.add(k)); } catch {}
     // With a private library the built-in assets arrive only after sign-in, and leave with you.
     if (B.privateLibrary) {

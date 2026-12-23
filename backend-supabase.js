@@ -28,7 +28,7 @@
     const n = (x, lo, hi, what) => { x = Math.round(Number(x)); if (!(x >= lo && x <= hi)) throw new Error(`${what} must be between ${lo} and ${hi}.`); return x; };
     const siteName = clip(v.siteName, 40); if (!siteName) throw new Error('The site needs a name.');
     return { siteName, invitesEach: n(v.invitesEach, 0, 100, 'Invites per new member'), maxUploadKb: n(v.maxUploadKb, 50, 2048, 'Upload size limit'),
-             signupsPaused: !!v.signupsPaused, announcement: clip(v.announcement, 300) };
+             signupsPaused: !!v.signupsPaused, uploadsPaused: v.uploadsPaused !== false, announcement: clip(v.announcement, 300) };
   };
   // reviewers' and administrators' actions are recorded; a failed log entry never blocks the action itself
   const log = (action, detail = '') => sb.from('admin_log').insert({ action, detail: clip(detail, 400) }).then(() => {}, () => {});
@@ -385,11 +385,11 @@
     async settings() {
       await need();
       const s = Object.fromEntries(ok(await sb.from('settings').select('key, value')).map(r => [r.key, r.value]));
-      return { siteName: s.site_name ?? 'Asset library', invitesEach: s.invites_each ?? 10, maxUploadKb: s.max_upload_kb ?? 2048, signupsPaused: !!s.signups_paused, announcement: s.announcement ?? '' };
+      return { siteName: s.site_name ?? 'Asset library', invitesEach: s.invites_each ?? 10, maxUploadKb: s.max_upload_kb ?? 2048, signupsPaused: !!s.signups_paused, uploadsPaused: s.uploads_paused !== false, announcement: s.announcement ?? '' };
     },
     async saveSettings(v) {
       await need(); const c = cleanSettings(v);
-      ok(await sb.rpc('admin_save_settings', { new_settings: { site_name: c.siteName, invites_each: c.invitesEach, max_upload_kb: c.maxUploadKb, signups_paused: c.signupsPaused, announcement: c.announcement } }));
+      ok(await sb.rpc('admin_save_settings', { new_settings: { site_name: c.siteName, invites_each: c.invitesEach, max_upload_kb: c.maxUploadKb, signups_paused: c.signupsPaused, uploads_paused: c.uploadsPaused, announcement: c.announcement } }));
       await notify();
     },
     async logDownload(keys) { await ready; if (me && keys.length) await sb.from('downloads').insert(keys.slice(0, 500).map(asset_key => ({ asset_key }))); },
