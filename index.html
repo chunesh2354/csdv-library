@@ -28,6 +28,7 @@
   .it { position:absolute; left:0; top:0; cursor:pointer;
         transition:transform .95s cubic-bezier(.16,.84,.24,1), opacity .45s, scale .18s; }
   .it img { width:100%; height:100%; object-fit:contain; display:block; pointer-events:none; }
+  .night .it.dark img { filter:invert(1); }   /* near-black assets would vanish on black paper; screen only, files are untouched */
   .it:hover { scale:1.14; z-index:3; }
   .it.sel { outline:calc(2px*var(--inv)) solid var(--ink); outline-offset:calc(5px*var(--inv)); z-index:2; }
   .it.off { opacity:0; pointer-events:none; }
@@ -654,6 +655,7 @@
       ? `opacity:0;transform:translate(${(r0() - .5) * 900}px,${(r0() - .5) * 600}px) rotate(${(r0() - .5) * 90}deg) scale(.5)`
       : `transform:translate(${-it.bw / 2}px,${-it.bh / 2}px) scale(.3)`);
     const img = new Image(); img.decoding = 'async'; img.draggable = false; img.alt = it.name; img.src = it.thumb;
+    if (it.hue < 0 && it.lum <= 15) d.classList.add('dark');
     d.append(img); it.el = d; return d;
   }
   for (const it of items) frag.append(mount(it, true));
@@ -700,6 +702,6 @@
   };
 })();
 </script>
-<script src="community.js?v=24"></script>
+<script src="community.js?v=25"></script>
 </body>
 </html>

@@ -625,12 +625,12 @@
         el('div', {}, el('b', {}, it ? it.name : k), it && el('div', { class: 'note' }, `${it.cat}, ${it.col}`)), el('span'),
         el('button', { class: 'btn', onclick: guard(async () => { await B.setFeatured(k, false); adminScreen('Content'); }) }, 'Stop featuring')); }))
         : el('p', { class: 'quiet' }, 'Nothing is featured yet.'),
-      canPublish && [
+      ...(canPublish ? [
         el('h3', {}, 'Private library'),
         el('p', {}, B.privateLibrary
           ? 'Members are being served the built-in assets from private storage. Publish again after adding or changing assets.'
           : 'Copy the built-in assets into private storage, so that only signed-in members can download them.'),
-        el('div', { class: 'row' }, publish), pubNote]];
+        el('div', { class: 'row' }, publish), pubNote] : [])];
   }
 
   function shareInvite(code, name) {
