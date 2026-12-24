@@ -1,0 +1,31 @@
+@font-face { font-family:"Geist"; src:url("/fonts/geist.woff2") format("woff2-variations"); font-weight:100 900; font-style:normal; font-display:swap; }
+:root { --ink:#000; --paper:#fff; --mid:#6a6a6a; --line:#e2e2e2; --dot:#d4d4d4;
+        --din: "Geist", "Helvetica Neue", Helvetica, Arial, sans-serif; }
+* { box-sizing:border-box; }
+html, body { margin:0; }
+body { font:16px/1.5 var(--din); letter-spacing:-.005em; color:var(--ink); background:var(--paper);
+       background-image:radial-gradient(var(--dot) 1px, transparent 1.4px); background-size:22px 22px; }
+a { color:inherit; }
+:focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+.wrap { max-width:760px; margin:0 auto; padding:28px 22px 72px; background:var(--paper); min-height:100vh; }
+header.site { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; margin-bottom:36px; }
+.brand { font-size:28px; font-weight:650; letter-spacing:-.04em; text-decoration:none; line-height:1; }
+.brand small { display:block; margin-top:6px; font-size:13px; font-weight:400; letter-spacing:0; color:var(--mid); }
+nav.site { display:flex; flex-wrap:wrap; gap:8px 16px; justify-content:flex-end; }
+nav.site a { text-underline-offset:3px; }
+h1 { margin:0 0 18px; font-size:clamp(40px, 8vw, 72px); font-weight:650; line-height:.88; letter-spacing:-.055em; }
+h2 { margin:42px 0 12px; padding-top:12px; border-top:4px solid var(--ink); font-size:26px; font-weight:650; letter-spacing:-.03em; }
+h3 { margin:28px 0 8px; font-size:20px; font-weight:650; letter-spacing:-.02em; }
+p, li { max-width:62ch; }
+.lede { font-size:20px; line-height:1.45; }
+.quiet { color:var(--mid); }
+.actions { display:flex; flex-wrap:wrap; gap:10px; margin:24px 0 8px; }
+.btn { display:inline-block; border:1.5px solid var(--ink); background:none; padding:8px 14px; text-decoration:none; }
+.btn:hover, .btn.solid { background:var(--ink); color:var(--paper); }
+.placeholder { border:1.5px dashed var(--ink); padding:14px 16px; margin:18px 0; }
+.placeholder strong { display:block; margin-bottom:6px; }
+footer.site { margin-top:56px; padding-top:16px; border-top:1.5px solid var(--ink); color:var(--mid); }
+@media (max-width:700px) {
+  header.site { flex-direction:column; }
+  nav.site { justify-content:flex-start; }
+}
