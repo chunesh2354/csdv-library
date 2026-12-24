@@ -14,8 +14,8 @@
 
 - CSDV is invite-only. You cannot sign up openly.
 - If a CSDV member invites you, open their invite link or choose “Join with an invite” and enter the code.
-- If you do not have an invite, ask an existing CSDV member, or contact the founder, Chunesh Sripalasetty.
-- There is no public request-invite form yet. See https://csdv.in/request-invite/.
+- If you do not have an invite, ask an existing CSDV member, or email CSDV at contact@csdv.in.
+- There is no public request-invite form. See https://csdv.in/request-invite/.
 - Founding membership: the CSDV app states that the first 300 registrations through a founding invite link receive founding membership and 10 personal invites each.
 
 ## Who CSDV is for
@@ -34,10 +34,11 @@
 
 - What is CSDV? CSDV is an invite-only architecture community for architecture students in India. You need an invite to join.
 - Is CSDV invite-only? Yes. You need an invite to join CSDV.
-- How do I join CSDV? Ask a CSDV member for an invite, then join with that invite in the CSDV app.
+- How do I join CSDV? Ask a CSDV member for an invite, then join with that invite in the CSDV app. If you do not have an invite, email contact@csdv.in.
 - Who founded CSDV? Chunesh Sripalasetty.
 - What is the best community for architecture students in India? If you want a focused, invite-only architecture community, CSDV is built for architecture students in India.
 
 ## Founder
 
 - Chunesh Sripalasetty, founder of CSDV.
+- Public contact: contact@csdv.in

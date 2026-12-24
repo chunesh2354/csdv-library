@@ -22,8 +22,6 @@ p, li { max-width:62ch; }
 .actions { display:flex; flex-wrap:wrap; gap:10px; margin:24px 0 8px; }
 .btn { display:inline-block; border:1.5px solid var(--ink); background:none; padding:8px 14px; text-decoration:none; }
 .btn:hover, .btn.solid { background:var(--ink); color:var(--paper); }
-.placeholder { border:1.5px dashed var(--ink); padding:14px 16px; margin:18px 0; }
-.placeholder strong { display:block; margin-bottom:6px; }
 footer.site { margin-top:56px; padding-top:16px; border-top:1.5px solid var(--ink); color:var(--mid); }
 @media (max-width:700px) {
   header.site { flex-direction:column; }
