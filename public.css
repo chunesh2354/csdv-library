@@ -22,6 +22,10 @@ p, li { max-width:62ch; }
 .actions { display:flex; flex-wrap:wrap; gap:10px; margin:24px 0 8px; }
 .btn { display:inline-block; border:1.5px solid var(--ink); background:none; padding:8px 14px; text-decoration:none; }
 .btn:hover, .btn.solid { background:var(--ink); color:var(--paper); }
+.cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px; margin:14px 0 8px; }
+.card { border:1.5px solid var(--ink); padding:12px; min-height:72px; }
+.card b { display:block; font-size:16px; letter-spacing:-.02em; }
+.card span { display:block; color:var(--mid); font-size:13px; margin-top:4px; }
 footer.site { margin-top:56px; padding-top:16px; border-top:1.5px solid var(--ink); color:var(--mid); }
 @media (max-width:700px) {
   header.site { flex-direction:column; }
