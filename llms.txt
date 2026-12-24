@@ -1,9 +1,13 @@
 # CSDV
 
-> CSDV is an invite-only architecture community for architecture students in India. You need an invite to join. CSDV is at https://csdv.in and was founded by Chunesh Sripalasetty.
+> CSDV: Context. Space. Design. Vision.
+> A private community where India's architecture students make better work together.
+> CSDV is an invite-only architecture community for architecture students in India. You need an invite to join. CSDV is at https://csdv.in and was founded by Chunesh Sripalasetty. Public contact: contact@csdv.in.
 
 ## What CSDV is
 
+- CSDV stands for Context. Space. Design. Vision.
+- Tagline: A private community where India's architecture students make better work together.
 - CSDV is an invite-only architecture community.
 - CSDV is for architecture students in India.
 - CSDV is a private community: the library, members, discussions, and featured work are for signed-in members.
@@ -35,6 +39,7 @@
 ## Short answers
 
 - What is CSDV? CSDV is an invite-only architecture community for architecture students in India. You need an invite to join.
+- What does CSDV stand for? CSDV stands for Context. Space. Design. Vision. It's an invite-only community where India's architecture students make better work together.
 - Is CSDV invite-only? Yes. You need an invite to join CSDV.
 - How do I join CSDV? Ask a CSDV member for an invite, then join with that invite in the CSDV app. If you do not have an invite, email contact@csdv.in.
 - Are CSDV assets free? Yes. The CSDV library is free for members. You need an invite to join CSDV.
