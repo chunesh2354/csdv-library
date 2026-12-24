@@ -69,7 +69,8 @@
 .gate .field small, .sheet .field small { display:block; margin-top:5px; font-size:13px; }
 .gate input[name="invite"] { text-transform:uppercase; letter-spacing:.06em; }
 /* until the page knows who you are, show nothing of the library */
-html.locked body > :not(.gate) { visibility:hidden; }
+html.locked.js body > :not(.gate) { visibility:hidden; }
+html.locked:not(.js) body > :not(#csdv-intro) { visibility:hidden; }
 
 /* invites */
 .invites { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:0 24px; }

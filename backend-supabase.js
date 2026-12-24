@@ -385,7 +385,7 @@
     async settings() {
       await need();
       const s = Object.fromEntries(ok(await sb.from('settings').select('key, value')).map(r => [r.key, r.value]));
-      return { siteName: s.site_name ?? 'Asset library', invitesEach: s.invites_each ?? 10, maxUploadKb: s.max_upload_kb ?? 2048, signupsPaused: !!s.signups_paused, uploadsPaused: s.uploads_paused !== false, announcement: s.announcement ?? '' };
+      return { siteName: s.site_name ?? 'CSDV', invitesEach: s.invites_each ?? 10, maxUploadKb: s.max_upload_kb ?? 2048, signupsPaused: !!s.signups_paused, uploadsPaused: s.uploads_paused !== false, announcement: s.announcement ?? '' };
     },
     async saveSettings(v) {
       await need(); const c = cleanSettings(v);

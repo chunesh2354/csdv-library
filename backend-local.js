@@ -10,7 +10,7 @@
   const KEY = 'asset-community.v1';
   const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
   const state = Object.assign({ users: {}, session: null, assets: [], favs: {}, invites: [], threads: [], reports: [], featured: [], downloads: [], log: [],
-    settings: { siteName: 'Asset library', invitesEach: 10, maxUploadKb: 2048, signupsPaused: false, uploadsPaused: true, announcement: '' } }, load());
+    settings: { siteName: 'CSDV', invitesEach: 10, maxUploadKb: 2048, signupsPaused: false, uploadsPaused: true, announcement: '' } }, load());
   const TOPICS = ['Ideas', 'Questions', 'Requests', 'Show your work'];
   const safeLink = v => { v = String(v || '').trim().slice(0, 200); if (!v) return ''; if (!/^https?:\/\//i.test(v)) v = 'https://' + v; if (!/^https?:\/\/[^\s\/]+\.[^\s]+$/i.test(v)) throw new Error('That link does not look like a web address.'); try { return new URL(v).href; } catch { throw new Error('That link does not look like a web address.'); } };
   const INVITES_EACH = 10;   // the starting value; the live figure is state.settings.invitesEach

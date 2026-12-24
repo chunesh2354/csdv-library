@@ -1,9 +1,84 @@
 <!doctype html>
-<html lang="en" class="locked">
+<html lang="en-IN" class="locked">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Asset library</title>
+<title>CSDV — Invite-only Architecture Community for Students</title>
+<meta name="description" content="CSDV is an invite-only architecture community for architecture students in India. You need an invite to join.">
+<meta name="author" content="Chunesh Sripalasetty">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<link rel="canonical" href="https://csdv.in/">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="CSDV">
+<meta property="og:locale" content="en_IN">
+<meta property="og:url" content="https://csdv.in/">
+<meta property="og:title" content="CSDV — Invite-only Architecture Community for Students">
+<meta property="og:description" content="CSDV is an invite-only architecture community for architecture students in India. You need an invite to join.">
+<meta property="og:image" content="https://csdv.in/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="CSDV — invite-only architecture community">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="CSDV — Invite-only Architecture Community for Students">
+<meta name="twitter:description" content="CSDV is an invite-only architecture community for architecture students in India. You need an invite to join.">
+<meta name="twitter:image" content="https://csdv.in/og-image.png">
+<meta name="twitter:image:alt" content="CSDV — invite-only architecture community">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://csdv.in/#organization",
+      "name": "CSDV",
+      "alternateName": ["csdv.in", "CSDV architecture community"],
+      "url": "https://csdv.in/",
+      "logo": "https://csdv.in/apple-touch-icon.png",
+      "image": "https://csdv.in/og-image.png",
+      "description": "CSDV is an invite-only architecture community for architecture students in India. You need an invite to join.",
+      "slogan": "CSDV is an invite-only architecture community for architecture students in India.",
+      "founder": { "@id": "https://csdv.in/#chunesh" },
+      "areaServed": { "@type": "Country", "name": "India" },
+      "audience": {
+        "@type": "EducationalAudience",
+        "educationalRole": "student",
+        "audienceType": "Architecture students"
+      }
+    },
+    {
+      "@type": "Person",
+      "@id": "https://csdv.in/#chunesh",
+      "name": "Chunesh Sripalasetty",
+      "description": "Founder of CSDV, an invite-only architecture community for architecture students in India."
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://csdv.in/#website",
+      "url": "https://csdv.in/",
+      "name": "CSDV",
+      "alternateName": "CSDV — Invite-only Architecture Community",
+      "description": "CSDV is an invite-only architecture community for architecture students in India. You need an invite to join.",
+      "inLanguage": "en-IN",
+      "publisher": { "@id": "https://csdv.in/#organization" }
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://csdv.in/#webpage",
+      "url": "https://csdv.in/",
+      "name": "CSDV — Invite-only Architecture Community for Students",
+      "description": "CSDV is an invite-only architecture community for architecture students in India. You need an invite to join.",
+      "isPartOf": { "@id": "https://csdv.in/#website" },
+      "about": { "@id": "https://csdv.in/#organization" },
+      "inLanguage": "en-IN"
+    }
+  ]
+}
+</script>
+<script>document.documentElement.classList.add('js');</script>
 <style>
   @font-face { font-family:"Geist"; src:url("fonts/geist.woff2") format("woff2-variations"); font-weight:100 900; font-style:normal; font-display:swap; }
   :root { --ink:#000; --paper:#fff; --mid:#8a8a8a; --line:#e2e2e2; --ghost:#f1f1f1; --dot:#d4d4d4;
@@ -95,10 +170,39 @@
 
   @media (max-width:900px) { #modes { top:auto; bottom:22px; } #help, #map { display:none; } #tray { bottom:74px; max-width:calc(100vw - 30px); } }
   @media (prefers-reduced-motion:reduce) { .it, body, .L1, .L2, #index.show { transition:none; animation:none; } }
+  /* Crawlable CSDV intro stays in the raw HTML. The running app hides it so the library looks unchanged. */
+  #csdv-intro { max-width:42rem; margin:0 auto; padding:48px 22px 64px; }
+  #csdv-intro h1 { margin:0 0 18px; font-size:clamp(36px, 8vw, 72px); font-weight:650; line-height:.9; letter-spacing:-.05em; }
+  #csdv-intro p { font-size:18px; line-height:1.5; max-width:42ch; }
+  #csdv-intro nav { display:flex; flex-wrap:wrap; gap:10px 18px; margin-top:22px; }
+  #csdv-intro a { color:inherit; }
+  html.js #csdv-intro { display:none !important; }
+  html:not(.js), html:not(.js) body { height:auto; overflow:auto; }
+  html:not(.js) body > :not(#csdv-intro) { display:none !important; }
 </style>
-<link rel="stylesheet" href="community.css?v=22">
+<link rel="stylesheet" href="community.css?v=23">
+<noscript>
+  <style>
+    html, body { height:auto; overflow:auto; }
+    html.locked body > :not(#csdv-intro) { display:none !important; visibility:visible !important; }
+    #csdv-intro { display:block !important; visibility:visible !important; }
+  </style>
+</noscript>
 </head>
 <body>
+
+<section id="csdv-intro">
+  <p>CSDV · csdv.in</p>
+  <h1>CSDV — invite-only architecture community</h1>
+  <p>CSDV is an invite-only architecture community for architecture students in India. You need an invite to join.</p>
+  <p>CSDV was founded by Chunesh Sripalasetty. Members sign in to use the private CSDV library, discussions, and featured work. If you already have a CSDV invite, open the app and choose Join with an invite.</p>
+  <nav aria-label="CSDV public pages">
+    <a href="/about/">About CSDV</a>
+    <a href="/faq/">CSDV FAQ</a>
+    <a href="/request-invite/">How to join CSDV</a>
+    <a href="/">Open the CSDV app</a>
+  </nav>
+</section>
 
 <main id="stage">
   <div id="ghost" aria-hidden="true"></div>
@@ -108,7 +212,7 @@
 </main>
 
 <div id="brand">
-  <h1>Asset library</h1>
+  <h1>CSDV</h1>
   <div id="count"></div>
   <input id="q" type="search" placeholder="Just start typing to search" autocomplete="off" spellcheck="false" aria-label="Search assets">
   <div id="social"><button id="open-people" title="Everyone in the community and their intro boards">Members</button><button id="open-discuss" title="Ideas, questions, requests and work in progress">Discuss</button><button id="open-featured" title="Assets picked out by the reviewers">Featured</button></div>
@@ -154,8 +258,8 @@
 <script src="config.js?v=12"></script>
 <script src="vendor/jszip.min.js"></script>
 <script src="vendor/supabase.js"></script>
-<script src="backend-supabase.js?v=23"></script>
-<script src="backend-local.js?v=23"></script>
+<script src="backend-supabase.js?v=24"></script>
+<script src="backend-local.js?v=24"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
@@ -702,6 +806,6 @@
   };
 })();
 </script>
-<script src="community.js?v=25"></script>
+<script src="community.js?v=26"></script>
 </body>
 </html>

@@ -291,7 +291,7 @@
       B.google && el('button', { class: 'btn', type: 'button', onclick: () => B.signInGoogle().catch(x => fail(gErr, x)) }, 'Continue with Google')),
     gAlt);
   const gate = el('div', { id: 'gate', class: 'gate', role: 'dialog', 'aria-label': 'Sign in' },
-    el('h1', {}, 'Asset library'),
+    el('h1', {}, 'CSDV'),
     el('div', { class: 'gate-form' },
       el('div', { class: 'tabs' }, tabIn, tabJoin),
       gIntro, gForm,
@@ -967,7 +967,7 @@
   function applySettings(s, signedIn) {
     canUpload = !!signedIn && (!!signedIn.admin || s.uploadsPaused === false);   // signedIn is the member, or null
     $('upload').hidden = !canUpload;
-    const name = s.siteName || 'Asset library';
+    const name = s.siteName || 'CSDV';
     document.title = name; document.querySelector('#brand h1').textContent = name; gate.querySelector('h1').textContent = name;
     if (s.maxUploadKb) MAX_BYTES = s.maxUploadKb * 1024;
     tabJoin.textContent = s.signupsPaused ? 'Joining is paused' : 'Join with an invite'; tabJoin.disabled = !!s.signupsPaused;
