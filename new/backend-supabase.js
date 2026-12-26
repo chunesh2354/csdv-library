@@ -158,11 +158,11 @@
           await this.validateInvite(invite);
           throw new Error('Registration could not be completed. Please try again later.');
         }
-        if (/already registered|already exists/i.test(error.message)) throw new Error('This email is already a member. Choose Sign in.');
+        if (/already registered|already exists/i.test(error.message)) throw new Error('This email already has an account. Sign in instead, with Google if that is how you started.');
         throw new Error(friendly(error.message));
       }
       // the service answers an already-used email with a blank stand-in rather than an error
-      if (data.user && Array.isArray(data.user.identities) && !data.user.identities.length) throw new Error('This email is already a member. Choose Sign in.');
+      if (data.user && Array.isArray(data.user.identities) && !data.user.identities.length) throw new Error('This email already has an account. Sign in instead, with Google if that is how you started.');
       return data.session ? {} : { confirm: true, email };
     },
 
