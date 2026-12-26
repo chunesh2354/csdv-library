@@ -1,13 +1,14 @@
 <!doctype html>
-<html lang="en-IN" class="locked">
+<html lang="en-IN">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://bdpemxeixjsnarntxhty.supabase.co; connect-src 'self' blob: https://bdpemxeixjsnarntxhty.supabase.co; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <title>CSDV — Invite-only Architecture Community for Students</title>
 <meta name="description" content="CSDV: Context. Space. Design. Vision. Invite-only: India's architecture students make better work together. You need an invite to join.">
 <meta name="author" content="Chunesh Sripalasetty">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <link rel="canonical" href="https://csdv.in/">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#da291c">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -85,7 +86,7 @@
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script>document.documentElement.classList.add('js');</script>
-<link rel="stylesheet" href="community.css?v=30">
+<link rel="stylesheet" href="app.css?v=32">
 <style>
   #csdv-intro { max-width:42rem; margin:0 auto; padding:48px 22px 64px; font: 17px/1.5 Geist, Arial, sans-serif; }
   #csdv-intro h1 { margin:0 0 18px; font-size:clamp(36px, 8vw, 72px); font-weight:700; line-height:.9; letter-spacing:-.05em; }
@@ -95,15 +96,7 @@
   html.js #csdv-intro { display:none !important; }
   html:not(.js), html:not(.js) body { height:auto; overflow:auto; }
   html:not(.js) body > :not(#csdv-intro) { display:none !important; }
-  html.locked.js #app, html.locked.js dialog, html.locked.js #toast { visibility:hidden; }
 </style>
-<noscript>
-  <style>
-    html, body { height:auto; overflow:auto; }
-    html.locked body > :not(#csdv-intro) { display:none !important; visibility:visible !important; }
-    #csdv-intro { display:block !important; visibility:visible !important; }
-  </style>
-</noscript>
 </head>
 <body>
 <section id="csdv-intro">
@@ -121,14 +114,14 @@
     <a href="/">Open the CSDV app</a>
   </nav>
 </section>
-<div id="app" class="app"></div>
-<dialog id="look" aria-label="Drawing"></dialog>
+<div id="app" class="app"><div class="opening"><svg viewBox="0 0 424 100" role="img" aria-label="Opening CSDV"><path d="M99 40H52A10 10 0 0 0 52 60H99A50 50 0 1 1 99 40Z"/><path d="M100 0H31A31 31 0 0 0 31 62H0V100H69A31 31 0 0 0 69 38H100Z" transform="translate(108)"/><path d="M0 0H50A50 50 0 0 1 50 100H0Z" transform="translate(216)"/><path d="M0 0H100L50 100Z" transform="translate(324)"/></svg></div></div>
+<dialog id="look" aria-label="Details"></dialog>
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="config.js?v=13"></script>
-<script src="vendor/jszip.min.js"></script>
+<script src="config.js?v=32"></script>
 <script src="vendor/supabase.js"></script>
-<script src="backend-supabase.js?v=24"></script>
-<script src="backend-local.js?v=24"></script>
-<script src="community.js?v=30"></script>
+<script src="backend-supabase.js?v=32"></script>
+<script src="backend-local.js?v=32"></script>
+<script src="svg.js?v=32"></script>
+<script src="app.js?v=32"></script>
 </body>
 </html>

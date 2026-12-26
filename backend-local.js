@@ -21,6 +21,9 @@
   const uid = p => p + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
   const listeners = new Set();
   const changed = () => { save(); listeners.forEach(fn => fn(me())); };
+  // ?preview&old behaves like a database that has not had script 12 yet: no pictures, no events, no Google
+  const OLD = new URLSearchParams(location.search).has('old');
+  state.events ||= []; let googleUser = null;
   const me = () => { const u = state.users[state.session]; return u && !u.suspended ? u : null; };
   const ROLES = ['Architect', 'Architecture student', 'Other'];
   const canReview = u => !!(u && (u.moderator || u.admin));
@@ -77,7 +80,10 @@
     previewCode: FOUNDER_CODE,
     invitesEach: INVITES_EACH,
 
-    user: async () => me(),
+    user: async () => { const u = me(); return u && { ...u, extras: !OLD, joined: u.created }; },
+    pending: () => googleUser || ((state.users[state.session] || {}).suspended ? { suspended: true } : null),
+    refresh: async () => changed(),
+    extras: async () => ({ pictures: !OLD, events: !OLD, google: !OLD }),
     onChange: fn => { listeners.add(fn); },
 
     // ---- signing in (preview: nothing is emailed, so links and confirmations happen instantly) ----
@@ -110,6 +116,7 @@
       if (!college) throw new Error('Enter your college or university.');
       if (profile.role === 'Architecture student' && !year) throw new Error('Students: add your college and your year.');
       const u = { id: uid('u_'), email, name, role: profile.role, year: profile.role === 'Architecture student' ? year : '', college, studios:clip(profile.studios,400), collegeOnly:true,
+                  pic: profile.pic || '', bg: profile.bg || '', link: safeLink(profile.link), linkedin: safeLinkedIn(profile.linkedin),
                   moderator: founder, admin: founder, suspended: false, invitedBy: inv ? inv.owner : null, created: Date.now(), pass: await scramble(email, password) };
       state.users[u.id] = u;
       if (inv) inv.usedBy = u.id;
@@ -140,12 +147,26 @@
       const u = need();
       return state.invites.filter(i => i.owner === u.id).map(i => ({ code: i.code, usedBy: i.usedBy ? (state.users[i.usedBy] || {}).name || 'Someone' : null }));
     },
-    async signInGoogle() { throw new Error('Google sign-in works once the account service is connected.'); },
-    async signOut() { state.session = null; changed(); },
+    // pretends to be Google: arrives signed in, but not yet a member
+    async signInGoogle() { googleUser = { email: 'google.person@example.com', name: 'Google Person' }; changed(); },
+    async finishJoining(code, p) {
+      const g = googleUser; if (!g) throw new Error('Sign in first.');
+      await this.join(g.email, 'preview-only', code, p); googleUser = null; changed();
+    },
+    async validateInvite(code) {
+      code = String(code || '').trim().toUpperCase(); if (code === FOUNDER_CODE) return;
+      const inv = state.invites.find(i => i.code === code && !i.usedBy);
+      if (!inv || state.settings.signupsPaused) throw new Error('This invitation is invalid or already used. Ask for a fresh link.');
+      return { name: nameOf(inv.owner), code: inv.code };
+    },
+    async foundingSeat() { return null; },
+    async foundingAdmin(action) { const f = state.founding ||= { token: 'preview', claimed: 41, enabled: true }; needAdmin(); if (action === 'pause' || action === 'resume') f.enabled = action === 'resume'; if (action === 'rotate') f.token = uid('t'); save(); return { ...f }; },
+    async signOut() { state.session = null; googleUser = null; changed(); },
 
     roles: ROLES,
-    async updateProfile({ name, role, year, college, studios, bio, link, linkedin }) {
+    async updateProfile({ name, role, year, college, studios, bio, link, linkedin, pic, bg }) {
       const u = need();
+      if (!OLD && pic !== undefined) u.pic = pic; if (!OLD && bg !== undefined) u.bg = bg;
       if (linkedin !== undefined) u.linkedin = safeLinkedIn(linkedin);
       if (bio !== undefined) u.bio = clip(bio, 600);
       if (link !== undefined) u.link = safeLink(link);
@@ -176,6 +197,7 @@
       need();
       return Object.values(state.users).filter(m => !m.suspended).map(m => ({
         id: m.id, name: m.name, role: m.role || '', year: m.year || '', college: m.college || '', bio: m.bio || '', link: m.link || '', linkedin: m.linkedin || '',
+        pic: OLD ? '' : m.pic || '', bg: OLD ? '' : m.bg || '', invitedBy: m.invitedBy || null, admin: !!m.admin, moderator: !!m.moderator,
         joined: m.created || 0, uploads: state.assets.filter(a => a.owner === m.id && a.status === 'approved').length,
       })).sort((x, y) => x.name.localeCompare(y.name));
     },
@@ -186,7 +208,7 @@
       need();
       const nm = id => (state.users[id] || {}).name || 'Someone';
       return state.threads.map(t => ({ id: t.id, title: t.title, topic: t.topic, author: t.author, authorName: nm(t.author), created: t.created,
-        replies: t.posts.length, pinned: !!t.pinned, last: t.posts.length ? t.posts[t.posts.length - 1].created : t.created })).sort((x, y) => y.last - x.last);
+        body: t.body, voices: t.posts.map(p => p.author), replies: t.posts.length, pinned: !!t.pinned, last: t.posts.length ? t.posts[t.posts.length - 1].created : t.created })).sort((x, y) => y.last - x.last);
     },
     async thread(id) {
       need();
@@ -219,6 +241,34 @@
       if (p.author !== u.id && !canReview(u)) throw new Error('You can only remove your own replies.');
       t.posts = t.posts.filter(x => x !== p); changed();
     },
+
+    // ---- events ----
+    async events() {
+      const u = need();
+      return state.events.filter(v => v.state !== 'suggested' || v.host === u.id || u.admin).map(({ posts, ...v }) => ({ ...v, going: [...v.going], url: u.admin || v.host === u.id || v.going.includes(u.id) ? v.url : '' })).sort((x, y) => x.at - y.at);
+    },
+    async eventPosts(id) { need(); return [...((state.events.find(v => v.id === id) || {}).posts || [])]; },
+    async askEvent(id, body) { const u = need(); body = clip(body, 4000); if (!body) throw new Error('Write something first.'); state.events.find(v => v.id === id).posts.push({ id: uid('q_'), author: u.id, body, created: Date.now() }); save(); },
+    async removeEventPost(id) { need(); for (const v of state.events) v.posts = v.posts.filter(p => p.id !== id); save(); },
+    async joinEvent(id) {
+      const u = need(), v = state.events.find(x => x.id === id); if (!v || v.state === 'suggested') throw new Error('That event no longer exists.');
+      if (v.state === 'cancelled') throw new Error('That event is cancelled.'); if (v.going.includes(u.id)) return;
+      if (v.places && v.going.length >= v.places) throw new Error('It just filled up.'); v.going.push(u.id); save();
+    },
+    async leaveEvent(id) { const u = need(), v = state.events.find(x => x.id === id); v.going = v.going.filter(g => g !== u.id); save(); },
+    async suggestEvent({ title, about, at }) {
+      const u = need(); title = clip(title, 80); about = clip(about, 4000); if (!title || !about) throw new Error('Give it a name and say what people will do.');
+      state.events.push({ id: uid('e_'), title, about, host: u.id, at: at || 0, mins: 60, online: true, address: '', url: '', places: 0, bring: '', bg: 'blueprint', state: 'suggested', recording: '', files: '', going: [], posts: [] }); save();
+    },
+    async saveEvent(v) {
+      needAdmin(); let x = state.events.find(y => y.id === v.id); const fresh = !x || x.state === 'suggested';
+      if (!x) state.events.push(x = { id: uid('e_'), going: [], posts: [] });
+      Object.assign(x, { host: v.host, title: clip(v.title, 80), about: clip(v.about, 4000), at: +new Date(v.at), mins: v.mins, online: v.online, address: v.online ? '' : clip(v.address, 200), url: v.online ? safeLink(v.url) : '',
+        places: v.places || 0, bring: clip(v.bring, 300), bg: v.bg, recording: safeLink(v.recording), files: safeLink(v.files), state: fresh ? 'live' : x.state });
+      x.going = x.going.filter(g => g !== v.host); log(fresh ? 'Published an event' : 'Changed an event', x.title); save(); return x.id;
+    },
+    async setEventState(id, st) { needAdmin(); const v = state.events.find(x => x.id === id); if (st === 'declined') state.events = state.events.filter(x => x !== v); else v.state = st; log(st === 'declined' ? 'Turned down a workshop idea' : st === 'cancelled' ? 'Cancelled an event' : 'Put an event back on', v.title); save(); },
+    async dropFromEvent(id, member) { needAdmin(); const v = state.events.find(x => x.id === id); v.going = v.going.filter(g => g !== member); save(); },
 
     // ---- reports, featuring, pinning ----
     async report({ kind, target, label, reason }) {
@@ -320,7 +370,7 @@
                   status: 'pending', w, h, hue, lum, hex, bytes: new Blob([svg]).size, created: Date.now() };
       if (!a.name || !a.cat) throw new Error('Every asset needs a name and a category.');
       await idb('readwrite', s => s.put(svg, a.id));
-      state.assets.push(a); changed(); return a;
+      state.assets.push(a); changed(); return a.id;
     },
 
     async review(id, status, reason) {

@@ -40,15 +40,26 @@
   const uuid = id => String(id).replace(/^c:/, '');   // canvas ids carry a prefix so they never clash with built-in assets
 
   /* ---------- who is signed in ---------- */
-  let me = null, hasLinkedIn = false;
+  // pending: someone who is signed in but is not (or no longer) a member: { email, name }, { suspended } or { offline }
+  let me = null, pending = null, hasLinkedIn = false;
   const listeners = new Set();
   async function loadMe() {
     const { data: { session } } = await sb.auth.getSession();
+    pending = null;
     if (!session) return (me = null);
-    const { data } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
+    const { data, error } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
+    if (error && me && me.id === session.user.id) return me;   // a dropped connection does not sign anyone out
+    if (error) pending = { offline: true };
+    else if (!data) {
+      // a suspended member may not read their own profile either, so ask nothing more than "were you a member?"
+      const google = (session.user.app_metadata?.providers || []).includes('google');
+      const joinedBefore = !google || !!session.user.user_metadata?.csdv_member;
+      pending = joinedBefore ? { suspended: true } : { email: session.user.email, name: clip(session.user.user_metadata?.full_name || session.user.user_metadata?.name, 60) };
+    } else if (data.suspended) pending = { suspended: true };
     me = data && !data.suspended ? {
       id: data.id, email: session.user.email, studios: clip(session.user.user_metadata?.studios, 400), name: data.name, role: data.role, year: data.year, college: data.college,
       moderator: data.is_moderator, admin: data.is_admin, bio: data.bio || '', link: data.link || '', linkedin: data.linkedin || '',
+      pic: data.pic || '', bg: data.bg || '', extras: 'pic' in data, joined: Date.parse(data.created_at), invitedBy: data.invited_by || null,
     } : null;
     hasLinkedIn = !!data && 'linkedin' in data;   // false until the database has the LinkedIn column
     return me;
@@ -98,7 +109,17 @@
       if (!ok(await sb.rpc('check_invite', { invite_code: code }))) throw new Error('This invitation is invalid or already used. Ask for a fresh link.');
     },
     preview: false,
-    google: !!cfg.google,
+    pending: () => pending,
+    refresh: notify,
+    // What the live project supports. Everything here appears by itself: pictures and events once
+    // database script 12 has run, and Google once it is also switched on in the dashboard.
+    async extras() {
+      const [col, set] = await Promise.all([
+        sb.from('profiles').select('pic').limit(1).then(r => !r.error, () => false),
+        fetch(cfg.supabaseUrl + '/auth/v1/settings', { headers: { apikey: cfg.supabaseKey } }).then(r => r.json()).then(j => !!j.external?.google, () => false),
+      ]);
+      return { pictures: col, events: col, google: col && set };
+    },
     roles: ROLES,
     invitesEach: 10,
 
@@ -130,17 +151,18 @@
       if (profile.role === 'Architecture student' && !year) throw new Error('Students: add your college and your year.');
       const sender = await this.validateInvite(invite);
       const { data, error } = await sb.auth.signUp({ email, password, options: {
-        emailRedirectTo: here(), data: { invite: sender?.code || invite, name, role: profile.role, year: profile.role === 'Architecture student' ? year : '', college, studios: clip(profile.studios, 400) } } });
+        emailRedirectTo: here(), data: { invite: sender?.code || invite, name, role: profile.role, year: profile.role === 'Architecture student' ? year : '', college, studios: clip(profile.studios, 400),
+        pic: profile.pic || '', bg: profile.bg || '', link: safeLink(profile.link), linkedin: safeLinkedIn(profile.linkedin) } } });
       if (error) {
         if (/database error/i.test(error.message)) {
           await this.validateInvite(invite);
           throw new Error('Registration could not be completed. Please try again later.');
         }
-        if (/already registered|already exists/i.test(error.message)) throw new Error('This email is already a member. Choose Sign in.');
+        if (/already registered|already exists/i.test(error.message)) throw new Error('This email already has an account. Sign in instead, with Google if that is how you started.');
         throw new Error(friendly(error.message));
       }
       // the service answers an already-used email with a blank stand-in rather than an error
-      if (data.user && Array.isArray(data.user.identities) && !data.user.identities.length) throw new Error('This email is already a member. Choose Sign in.');
+      if (data.user && Array.isArray(data.user.identities) && !data.user.identities.length) throw new Error('This email already has an account. Sign in instead, with Google if that is how you started.');
       return data.session ? {} : { confirm: true, email };
     },
 
@@ -172,9 +194,18 @@
     onRecovery: fn => { recoveryListeners.add(fn); if (recovering) fn(); },
 
     async signInGoogle() { ok(await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: here() } })); },
-    async signOut() { await sb.auth.signOut(); },
+    // The last step after "Continue with Google": the same invite rules as everyone else, checked by the database.
+    async finishJoining(code, p) {
+      const sender = await this.validateInvite(clip(code, 64));
+      const r = ok(await sb.rpc('finish_joining', { details: { invite: sender?.code || clip(code, 64), name: clip(p.name, 60), role: p.role,
+        year: p.role === 'Architecture student' ? clip(p.year, 30) : '', college: clip(p.college, 160), pic: p.pic || '', bg: p.bg || '', link: safeLink(p.link), linkedin: safeLinkedIn(p.linkedin) } }));
+      if (r !== 'joined') throw new Error('This invitation is invalid or already used. Ask for a fresh link.');
+      await sb.auth.updateUser({ data: { csdv_member: true } }).catch(() => {});
+      await notify();
+    },
+    async signOut() { await sb.auth.signOut(); await notify(); },
 
-    async updateProfile({ name, role, year, college, studios, bio, link, linkedin }) {
+    async updateProfile({ name, role, year, college, studios, bio, link, linkedin, pic, bg }) {
       const u = await need(), next = { name: clip(name ?? u.name, 60), role: role ?? u.role, college: clip(college ?? u.college, 160),
                                    bio: clip(bio ?? u.bio, 600), link: safeLink(link ?? u.link) };
       next.year = next.role === 'Architecture student' ? clip(year ?? u.year, 30) : '';
@@ -184,6 +215,7 @@
       if (next.role === 'Architecture student' && !next.year) throw new Error('Students: add your college and your year.');
       if (hasLinkedIn) next.linkedin = safeLinkedIn(linkedin ?? u.linkedin);
       else if (linkedin) throw new Error('LinkedIn links are not switched on yet. The administrator needs to run the latest database script.');
+      if (u.extras) { if (pic !== undefined) next.pic = pic; if (bg !== undefined) next.bg = bg; }
       if (studios !== undefined && clip(studios,400) !== u.studios)
         ok(await sb.auth.updateUser({ data: { studios:clip(studios,400) } }));
       ok(await sb.from('profiles').update(next).eq('id', u.id));
@@ -214,7 +246,7 @@
       ok(await sb.storage.from(BUCKET).upload(path, file, { contentType: 'image/svg+xml' }));
       const { error } = await sb.from('assets').insert({ id, name, category: cat, path, width: w, height: h, bytes: file.size, hue, lum, hex });
       if (error) { await sb.storage.from(BUCKET).remove([path]); throw new Error(error.message); }
-      await notify();
+      await notify(); return 'c:' + id;
     },
 
     async review(id, status, reason) {
@@ -264,6 +296,7 @@
       const counts = {};
       for (const a of ok(await sb.from('assets').select('owner').eq('status', 'approved'))) counts[a.owner] = (counts[a.owner] || 0) + 1;
       return rows.map(m => ({ id: m.id, name: m.name, role: m.role, year: m.year, college: m.college, bio: m.bio || '', link: m.link || '', linkedin: m.linkedin || '',
+                              pic: m.pic || '', bg: m.bg || '', invitedBy: m.invited_by || null, admin: m.is_admin, moderator: m.is_moderator,
                               joined: Date.parse(m.created_at), uploads: counts[m.id] || 0 }));
     },
 
@@ -271,9 +304,9 @@
     topics: TOPICS,
     async threads() {
       await need();
-      return ok(await sb.from('threads').select('*, by:profiles!threads_author_fkey(name), replies(count)').order('last_at', { ascending: false }))
+      return ok(await sb.from('threads').select('*, by:profiles!threads_author_fkey(name), replies(author)').order('last_at', { ascending: false }))
         .map(t => ({ id: t.id, title: t.title, topic: t.topic, author: t.author, authorName: (t.by || {}).name || 'Someone', pinned: !!t.pinned,
-                     created: Date.parse(t.created_at), last: Date.parse(t.last_at), replies: ((t.replies || [])[0] || {}).count || 0 }));
+                     created: Date.parse(t.created_at), last: Date.parse(t.last_at), body: t.body, replies: (t.replies || []).length, voices: (t.replies || []).map(r => r.author) }));
     },
     async thread(id) {
       await need();
@@ -296,6 +329,36 @@
     },
     async removeThread(id) { await need(); ok(await sb.from('threads').delete().eq('id', id)); },
     async removeReply(threadId, id) { await need(); ok(await sb.from('replies').delete().eq('id', id)); },
+
+    // ---- events (database script 12) ----
+    // The meeting link comes back only for the host, the administrator and people who are coming.
+    async events() {
+      await need();
+      const [ev, go, li] = await Promise.all([sb.from('events').select('*').order('starts_at'), sb.from('event_going').select('event, member').order('at'), sb.from('event_links').select('event, url')]);
+      const urls = new Map(ok(li).map(l => [l.event, l.url])), going = {};
+      for (const g of ok(go)) (going[g.event] ||= []).push(g.member);
+      return ok(ev).map(v => ({ id: v.id, title: v.title, about: v.about, host: v.host, at: v.starts_at ? Date.parse(v.starts_at) : 0, mins: v.mins, online: v.online, address: v.address,
+        url: urls.get(v.id) || '', places: v.places || 0, bring: v.bring, bg: v.bg, state: v.state, recording: v.recording, files: v.files, going: going[v.id] || [] }));
+    },
+    async eventPosts(id) {
+      await need();
+      return ok(await sb.from('event_posts').select('*').eq('event', id).order('created_at')).map(p => ({ id: p.id, author: p.author, body: p.body, created: Date.parse(p.created_at) }));
+    },
+    async askEvent(id, body) { await need(); body = clip(body, 4000); if (!body) throw new Error('Write something first.'); ok(await sb.from('event_posts').insert({ event: id, body })); },
+    async removeEventPost(id) { await need(); ok(await sb.from('event_posts').delete().eq('id', id)); },
+    async joinEvent(id) { await need(); ok(await sb.rpc('event_join', { which: id })); },
+    async leaveEvent(id) { await need(); ok(await sb.rpc('event_leave', { which: id })); },
+    async suggestEvent({ title, about, at }) {
+      await need(); title = clip(title, 80); about = clip(about, 4000); if (!title || !about) throw new Error('Give it a name and say what people will do.');
+      return ok(await sb.rpc('event_suggest', { new_title: title, new_about: about, new_date: at ? new Date(at).toISOString() : null }));
+    },
+    async saveEvent(v) {
+      await need();
+      return ok(await sb.rpc('admin_save_event', { details: { id: v.id || '', host: v.host, title: clip(v.title, 80), about: clip(v.about, 4000), starts_at: new Date(v.at).toISOString(), mins: v.mins,
+        online: v.online, address: v.online ? '' : clip(v.address, 200), url: v.online ? safeLink(v.url) : '', places: v.places || '', bring: clip(v.bring, 300), bg: v.bg, recording: safeLink(v.recording), files: safeLink(v.files) } }));
+    },
+    async setEventState(id, state) { await need(); ok(await sb.rpc('admin_event_state', { which: id, new_state: state })); },
+    async dropFromEvent(id, member) { await need(); ok(await sb.rpc('admin_event_drop', { which: id, who: member })); },
 
     // ---- the built-in library, kept in private storage ----
     privateLibrary: !!cfg.privateLibrary,
