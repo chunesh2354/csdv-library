@@ -10,11 +10,11 @@ window.ASSET_CONFIG = {
   // false: they are read from the plain files next to this page (anyone with a link can fetch them).
   privateLibrary: true,
 };
-// On your own computer only, adding ?preview to the address runs the offline
-// stand-in instead (sample accounts kept in this browser, nothing sent anywhere).
-if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && new URLSearchParams(location.search).has('preview')) window.ASSET_CONFIG.supabaseUrl = '';
+// Adding ?preview runs the offline stand-in (accounts kept in this browser, nothing
+// sent anywhere). The live csdv.in host never switches to that stand-in.
+if (!/(^|\.)csdv\.in$/i.test(location.hostname) && new URLSearchParams(location.search).has('preview')) window.ASSET_CONFIG.supabaseUrl = '';
 
 // The list of built-in assets. With a private library it is fetched after sign-in instead,
 // so a visitor who is not a member never receives it.
 if (window.ASSET_CONFIG.supabaseUrl && window.ASSET_CONFIG.privateLibrary) window.MANIFEST = { items: [] };
-else document.write('<script src="manifest.js"><\/script>');
+else window.MANIFEST = { items: [] };
