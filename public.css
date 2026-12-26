@@ -30,3 +30,5 @@ footer.site { margin-top:56px; padding-top:16px; border-top:2px solid var(--text
   nav.site { justify-content:flex-start; }
 }
 @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+
+.brand svg{display:block;height:34px;width:auto;fill:currentColor;margin-bottom:8px}

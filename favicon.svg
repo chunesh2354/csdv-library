@@ -1,5 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="CSDV">
-  <title>CSDV</title>
-  <rect width="64" height="64" fill="#000"/>
-  <text x="32" y="40" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#fff" letter-spacing="-0.5">CSDV</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="CSDV"><rect width="64" height="64" fill="#da291c"/><path fill="#fff" d="M99 40H52A10 10 0 0 0 52 60H99A50 50 0 1 1 99 40Z" transform="translate(7 7) scale(.24)"/><path fill="#fff" d="M100 0H31A31 31 0 0 0 31 62H0V100H69A31 31 0 0 0 69 38H100Z" transform="translate(33 7) scale(.24)"/><path fill="#fff" d="M0 0H50A50 50 0 0 1 50 100H0Z" transform="translate(7 33) scale(.24)"/><path fill="#fff" d="M0 0H100L50 100Z" transform="translate(33 33) scale(.24)"/></svg>
