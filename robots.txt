@@ -1,5 +1,5 @@
 # robots.txt for CSDV — https://csdv.in
-# CSDV is an invite-only architecture community for architecture students in India.
+# CSDV is an invite-only architecture community for architecture students.
 # Public pages: /, /about/, /faq/, /request-invite/, llms.txt
 # The CSDV library itself is for signed-in members.
 

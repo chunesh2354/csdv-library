@@ -148,3 +148,7 @@ dialog{width:100vw;height:auto;max-height:92dvh;margin:auto 0 0}.look{height:38d
 .face .letter{width:46%;height:46%;align-self:center;fill:#000}.red .letter,.blue .letter{fill:#fff}.nudge{display:grid;gap:14px;justify-items:start}h1.long{font-size:clamp(30px,3.6vw,56px)!important;line-height:1.05}
 .door img[src$=".svg"],.gate img[src$=".svg"]{height:46%!important;align-self:center}.person img[src$=".svg"],.big>img[src$=".svg"],.ev>img[src$=".svg"],.next>img[src$=".svg"]{height:110px;width:110px;margin:20px}
 .toast{pointer-events:none}
+
+/* the logo on the sign-in screens; joining shows it as steps instead */
+.gate .mark{position:absolute;top:clamp(18px,3vw,40px);left:clamp(24px,3vw,40px)}.gate .mark svg{height:clamp(28px,3.4vw,52px);width:auto;fill:currentColor}
+@media(max-width:640px){.gate .pic:has(.mark) .arch{height:216px}}
