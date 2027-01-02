@@ -12,6 +12,18 @@
   const here = () => location.origin + location.pathname;
   const clip = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
   const ok = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
+  // The service sends at most 1,000 rows per request and does not say when it has left some out, so
+  // anything that grows with the membership is fetched through here. `ask` builds the same question
+  // each time; its order must end in a unique column and put new rows last, so pages never overlap.
+  const all = async ask => {
+    const first = await ask({ count: 'exact' }).range(0, 999), rows = [...ok(first)], step = rows.length, total = Number.isInteger(first.count) ? first.count : Infinity;   // no count given: carry on until a page comes back short
+    if (!step && first.count) throw new Error('The full list could not be loaded. Please try again.');
+    for (let from = step, more = step > 0; more && from < total; from += step * 4) {
+      const starts = [0, 1, 2, 3].map(k => from + k * step).filter(x => x < total);
+      for (const page of await Promise.all(starts.map(x => ask().range(x, x + step - 1)))) { rows.push(...ok(page)); if (page.data.length < step) more = false; }
+    }
+    return rows;
+  };
   const TOPICS = ['Ideas', 'Questions', 'Requests', 'Show your work'];
   const safeLink = v => { v = String(v || '').trim().slice(0, 200); if (!v) return ''; if (!/^https?:\/\//i.test(v)) v = 'https://' + v; if (!/^https?:\/\/[^\s\/]+\.[^\s]+$/i.test(v)) throw new Error('That link does not look like a web address.'); try { return new URL(v).href; } catch { throw new Error('That link does not look like a web address.'); } };
   // Accepts a full LinkedIn address or just the profile name, and always stores a linkedin.com address.
@@ -46,7 +58,7 @@
   async function loadMe() {
     const { data: { session } } = await sb.auth.getSession();
     pending = null;
-    if (!session) return (me = null);
+    if (!session) { forget(); return (me = null); }
     const { data, error } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
     if (error && me && me.id === session.user.id) return me;   // a dropped connection does not sign anyone out
     if (error) pending = { offline: true };
@@ -61,6 +73,7 @@
       moderator: data.is_moderator, admin: data.is_admin, bio: data.bio || '', link: data.link || '', linkedin: data.linkedin || '',
       pic: data.pic || '', bg: data.bg || '', extras: 'pic' in data, joined: Date.parse(data.created_at), invitedBy: data.invited_by || null,
     } : null;
+    if (me) remember(me.id); else if (pending.suspended) forget();
     hasLinkedIn = !!data && 'linkedin' in data;   // false until the database has the LinkedIn column
     return me;
   }
@@ -75,15 +88,40 @@
   });
   const need = async () => { await ready; if (!me) throw new Error('Sign in first.'); return me; };
 
-  /* ---------- file links: uploads sit in private storage, so each needs a short-lived link ---------- */
-  const links = new Map();   // path -> { url, until }
-  async function linkFor(paths) {
-    const now = Date.now(), want = paths.filter(p => !(links.has(p) && links.get(p).until > now));
-    if (want.length) {
-      const { data } = await sb.storage.from(BUCKET).createSignedUrls(want, 3600);
-      for (const d of data || []) if (d.signedUrl) links.set(d.path, { url: d.signedUrl, until: now + 50 * 60 * 1000 });
+  /* ---------- file links: every drawing sits in private storage, so each needs a short-lived link ---------- */
+  // A link is asked for only when a drawing is about to be shown, and is kept in this browser until it
+  // is nearly out of date. Using the same link again is what lets the browser reuse the picture it
+  // already has. Everything kept belongs to one member and is wiped when they sign out.
+  const KEPT = 'csdv.files', LIFE = { library: [86400, 20 * 36e5], submissions: [3600, 50 * 6e4] };   // seconds a link lasts, milliseconds we reuse it
+  let links = new Map(), owner = null, index = null, saving = 0;   // links: 'bucket/path' -> { url, until }; index: { stamp, text }
+  const asking = new Map();
+  function forget() { links = new Map(); index = owner = null; clearTimeout(saving); try { localStorage.removeItem(KEPT); } catch {} }
+  function remember(id) {
+    if (owner === id) return;
+    let old = null; try { old = JSON.parse(localStorage.getItem(KEPT)); } catch {}
+    if (old?.owner !== id) forget();
+    else { const now = Date.now(); links = new Map((old.links || []).filter(l => l[1].until > now)); index = old.index || null; }
+    owner = id;
+  }
+  // Written a moment later, once, however many links arrive together. A full or blocked store only costs speed.
+  const keep = () => { clearTimeout(saving); saving = setTimeout(() => { if (owner) try { localStorage.setItem(KEPT, JSON.stringify({ owner, index, links: [...links] })); } catch {} }, 300); };
+  const linkNow = (bucket, path) => { const l = links.get(bucket + '/' + path); return l && l.until > Date.now() ? l.url : ''; };
+  async function sign(bucket, paths) {
+    const who = owner, [life, reuse] = LIFE[bucket], until = Date.now() + reuse;
+    const rows = ok(await sb.storage.from(bucket).createSignedUrls(paths, life));
+    if (who !== owner) return;   // someone else signed in meanwhile
+    for (const d of rows) if (d.signedUrl) links.set(bucket + '/' + d.path, { url: d.signedUrl, until });
+    keep();
+  }
+  // Makes sure there is a link for each path. `again` replaces links that turned out not to work.
+  async function linkFor(bucket, paths, again) {
+    const want = [...new Set(paths)].filter(p => p && (again || !linkNow(bucket, p))), fresh = want.filter(p => !asking.has(bucket + '/' + p));
+    for (let i = 0; i < fresh.length; i += 200) {
+      const part = fresh.slice(i, i + 200), job = sign(bucket, part).finally(() => part.forEach(p => asking.delete(bucket + '/' + p)));
+      part.forEach(p => asking.set(bucket + '/' + p, job));
     }
-    return p => (links.get(p) || {}).url || '';
+    await Promise.all(new Set(want.map(p => asking.get(bucket + '/' + p))));
+    return p => linkNow(bucket, p);
   }
 
   window.Backend = {
@@ -230,8 +268,8 @@
     // The database decides what you may see: approved assets, your own, and everything if you review.
     async assets() {
       await ready; if (!me) return [];
-      const rows = ok(await sb.from('assets').select('*, by:profiles!assets_owner_fkey(name)').order('created_at'));
-      const link = await linkFor(rows.map(r => r.path));
+      const rows = await all(c => sb.from('assets').select('*, by:profiles!assets_owner_fkey(name)', c).order('created_at').order('id'));
+      const link = await linkFor(BUCKET, rows.map(r => r.path)).catch(() => p => linkNow(BUCKET, p));
       return rows.map(r => ({
         id: 'c:' + r.id, owner: r.owner, ownerName: (r.by || {}).name || 'Someone', name: r.name, cat: r.category, status: r.status,
         w: r.width, h: r.height, bytes: r.bytes, hue: r.hue, lum: r.lum, hex: r.hex, created: Date.parse(r.created_at), url: link(r.path), reason: r.reject_reason || '',
@@ -280,7 +318,7 @@
 
     async favourites() {
       await ready; if (!me) return [];
-      return ok(await sb.from('favourites').select('asset_key')).map(r => r.asset_key);
+      return (await all(c => sb.from('favourites').select('asset_key', c).order('asset_key'))).map(r => r.asset_key);
     },
     async setFavourite(ids, on) {
       const u = await need();
@@ -292,9 +330,12 @@
     // ---- members and their intro boards ----
     async people() {
       await need();
-      const rows = ok(await sb.from('profiles').select('*').eq('suspended', false).order('name'));
+      const [rows, shared] = await Promise.all([
+        all(c => sb.from('profiles').select('*', c).eq('suspended', false).order('created_at').order('id')),
+        all(c => sb.from('assets').select('owner', c).eq('status', 'approved').order('created_at').order('id'))]);
+      rows.sort((a, b) => a.name.localeCompare(b.name));
       const counts = {};
-      for (const a of ok(await sb.from('assets').select('owner').eq('status', 'approved'))) counts[a.owner] = (counts[a.owner] || 0) + 1;
+      for (const a of shared) counts[a.owner] = (counts[a.owner] || 0) + 1;
       return rows.map(m => ({ id: m.id, name: m.name, role: m.role, year: m.year, college: m.college, bio: m.bio || '', link: m.link || '', linkedin: m.linkedin || '',
                               pic: m.pic || '', bg: m.bg || '', invitedBy: m.invited_by || null, admin: m.is_admin, moderator: m.is_moderator,
                               joined: Date.parse(m.created_at), uploads: counts[m.id] || 0 }));
@@ -304,15 +345,15 @@
     topics: TOPICS,
     async threads() {
       await need();
-      return ok(await sb.from('threads').select('*, by:profiles!threads_author_fkey(name), replies(author)').order('last_at', { ascending: false }))
-        .map(t => ({ id: t.id, title: t.title, topic: t.topic, author: t.author, authorName: (t.by || {}).name || 'Someone', pinned: !!t.pinned,
+      return (await all(c => sb.from('threads').select('*, by:profiles!threads_author_fkey(name), replies(author)', c).order('created_at').order('id')))
+        .sort((a, b) => Date.parse(b.last_at) - Date.parse(a.last_at)).map(t => ({ id: t.id, title: t.title, topic: t.topic, author: t.author, authorName: (t.by || {}).name || 'Someone', pinned: !!t.pinned,
                      created: Date.parse(t.created_at), last: Date.parse(t.last_at), body: t.body, replies: (t.replies || []).length, voices: (t.replies || []).map(r => r.author) }));
     },
     async thread(id) {
       await need();
       const t = ok(await sb.from('threads').select('*, by:profiles!threads_author_fkey(name)').eq('id', id).maybeSingle());
       if (!t) throw new Error('That discussion no longer exists.');
-      const posts = ok(await sb.from('replies').select('*, by:profiles!replies_author_fkey(name)').eq('thread', id).order('created_at'));
+      const posts = await all(c => sb.from('replies').select('*, by:profiles!replies_author_fkey(name)', c).eq('thread', id).order('created_at').order('id'));
       return { id: t.id, title: t.title, topic: t.topic, body: t.body, author: t.author, authorName: (t.by || {}).name || 'Someone', created: Date.parse(t.created_at), pinned: !!t.pinned,
                posts: posts.map(p => ({ id: p.id, author: p.author, authorName: (p.by || {}).name || 'Someone', body: p.body, created: Date.parse(p.created_at) })) };
     },
@@ -334,15 +375,18 @@
     // The meeting link comes back only for the host, the administrator and people who are coming.
     async events() {
       await need();
-      const [ev, go, li] = await Promise.all([sb.from('events').select('*').order('starts_at'), sb.from('event_going').select('event, member').order('at'), sb.from('event_links').select('event, url')]);
-      const urls = new Map(ok(li).map(l => [l.event, l.url])), going = {};
-      for (const g of ok(go)) (going[g.event] ||= []).push(g.member);
-      return ok(ev).map(v => ({ id: v.id, title: v.title, about: v.about, host: v.host, at: v.starts_at ? Date.parse(v.starts_at) : 0, mins: v.mins, online: v.online, address: v.address,
+      const [ev, go, li] = await Promise.all([
+        all(c => sb.from('events').select('*', c).order('created_at').order('id')),
+        all(c => sb.from('event_going').select('event, member', c).order('at').order('event').order('member')),
+        all(c => sb.from('event_links').select('event, url', c).order('event'))]);
+      const urls = new Map(li.map(l => [l.event, l.url])), going = {};
+      for (const g of go) (going[g.event] ||= []).push(g.member);
+      return ev.sort((a, b) => (Date.parse(a.starts_at) || Infinity) - (Date.parse(b.starts_at) || Infinity) || 0).map(v => ({ id: v.id, title: v.title, about: v.about, host: v.host, at: v.starts_at ? Date.parse(v.starts_at) : 0, mins: v.mins, online: v.online, address: v.address,
         url: urls.get(v.id) || '', places: v.places || 0, bring: v.bring, bg: v.bg, state: v.state, recording: v.recording, files: v.files, going: going[v.id] || [] }));
     },
     async eventPosts(id) {
       await need();
-      return ok(await sb.from('event_posts').select('*').eq('event', id).order('created_at')).map(p => ({ id: p.id, author: p.author, body: p.body, created: Date.parse(p.created_at) }));
+      return (await all(c => sb.from('event_posts').select('*', c).eq('event', id).order('created_at').order('id'))).map(p => ({ id: p.id, author: p.author, body: p.body, created: Date.parse(p.created_at) }));
     },
     async askEvent(id, body) { await need(); body = clip(body, 4000); if (!body) throw new Error('Write something first.'); ok(await sb.from('event_posts').insert({ event: id, body })); },
     async removeEventPost(id) { await need(); ok(await sb.from('event_posts').delete().eq('id', id)); },
@@ -363,23 +407,28 @@
     // ---- the built-in library, kept in private storage ----
     privateLibrary: !!cfg.privateLibrary,
 
-    // The index of built-in assets, with a link for every file that works for a day.
-    // Storage refuses all of this to anyone who is not a signed-in member.
+    // The index of built-in assets. `thumb` and `file` are places in private storage, not addresses:
+    // ask links() for those. Storage refuses all of this to anyone who is not a signed-in member.
+    // The index is downloaded again only when it has changed since this browser last fetched it.
     async library() {
       await need();
-      const lib = sb.storage.from('library');
-      const { data, error } = await lib.download('manifest.json');
-      if (error) throw new Error('The library could not be loaded. ' + error.message);
-      const items = JSON.parse(await data.text()).items;
-      const paths = [...new Set(items.flatMap(i => [i.thumb, i.file]))], urls = new Map(), chunks = [];
-      for (let i = 0; i < paths.length; i += 200) chunks.push(paths.slice(i, i + 200));
-      await Promise.all(chunks.map(async c => {
-        const r = await lib.createSignedUrls(c, 86400);
-        if (r.error) throw new Error('The library could not be loaded. ' + r.error.message);
-        for (const d of r.data) if (d.signedUrl) urls.set(d.path, d.signedUrl);
-      }));
-      return items.map(i => ({ ...i, saveAs: i.file.replace(/^assets\//, ''), thumb: urls.get(i.thumb) || '', file: urls.get(i.file) || '' }));
+      const lib = sb.storage.from('library'), who = owner;
+      const about = await lib.info('manifest.json').then(r => r.data, () => null), stamp = [about?.etag, about?.lastModified, about?.version].filter(Boolean).join(' ');
+      let text = stamp && index?.stamp === stamp ? index.text : '';
+      if (!text) {
+        const { data, error } = await lib.download('manifest.json');
+        if (error) throw new Error('The library could not be loaded. ' + error.message);
+        text = await data.text();
+        if (who === owner) {
+          // a new index can mean redrawn files, so the old links (and the pictures kept under them) go too
+          if (index) for (const k of [...links.keys()]) if (k.startsWith('library/')) links.delete(k);
+          index = stamp ? { stamp, text } : null; keep();
+        }
+      }
+      return JSON.parse(text).items.map(i => ({ ...i, kept: true, saveAs: i.file.replace(/^assets\//, '') }));
     },
+    linkNow: path => linkNow('library', path),
+    async links(paths, again) { await need(); return linkFor('library', paths, again); },
 
     // Copies the built-in assets from the files next to this page into private storage.
     // Administrator only (storage enforces it). Safe to run again: it carries on where it stopped.
@@ -400,7 +449,7 @@
             const r = await fetch(f); if (!r.ok) throw new Error('not found beside the page');
             // label the file ourselves: a simple local server may not know what a .webp is
             const type = f.endsWith('.webp') ? 'image/webp' : 'image/svg+xml';
-            const { error } = await lib.upload(f, new Blob([await r.arrayBuffer()], { type }), { contentType: type, upsert: true });
+            const { error } = await lib.upload(f, new Blob([await r.arrayBuffer()], { type }), { contentType: type, upsert: true, cacheControl: '86400' });
             if (error) throw new Error(error.message);
             done.add(f); if (done.size % 25 === 0) remember();
           } catch (e) { failed.push(f + ': ' + e.message); }
@@ -422,7 +471,7 @@
     },
     async reports() {
       await need();
-      return ok(await sb.from('reports').select('*, by:profiles!reports_reporter_fkey(name)').is('resolved_at', null).order('created_at', { ascending: false }))
+      return (await all(c => sb.from('reports').select('*, by:profiles!reports_reporter_fkey(name)', c).is('resolved_at', null).order('created_at').order('id'))).reverse()
         .map(r => ({ id: r.id, kind: r.kind, target: r.target, label: r.label, reason: r.reason, created: Date.parse(r.created_at), reporterName: (r.by || {}).name || 'Someone' }));
     },
     async resolveReport(id) {
@@ -475,7 +524,7 @@
     // Removes their stored files first, then the account; the database clears everything else they made.
     async removeMember(id) {
       await need();
-      const paths = ok(await sb.from('assets').select('path').eq('owner', id)).map(r => r.path);
+      const paths = (await all(c => sb.from('assets').select('path', c).eq('owner', id).order('created_at').order('id'))).map(r => r.path);
       if (paths.length) await sb.storage.from(BUCKET).remove(paths);
       ok(await sb.rpc('admin_remove_member', { member: id }));
       await notify();

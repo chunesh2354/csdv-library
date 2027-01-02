@@ -80,7 +80,25 @@ const mixItems = () => {
   const lead = i => i.group === 'People' && i.lib.startsWith('Indian') ? 0 : 1; ITEMS.sort((a, b) => lead(a) - lead(b)); byKey = new Map(ITEMS.map(i => [i.id, i]));
 };
 const loadLibrary = async () => { libraryError = ''; try { base = B.privateLibrary ? await B.library() : (window.MANIFEST?.items || []); ready = true; mixItems(); } catch (x) { libraryError = x.message; } };
-const pic = i => i ? `<img src="${e(i.thumb)}" alt="${e(i.name)}" loading="lazy" decoding="async">` : '';
+// Drawings in private storage (kept) need a link before they can show. A picture with data-link and no
+// address is waiting for one; everything waiting is asked for together, just after it lands on the page.
+const addr = (i, k = 'thumb') => { const u = i.kept ? B.linkNow(i[k]) : i[k]; return `${u ? `src="${e(u)}"` : ''}${i.kept ? ` data-link="${e(i[k])}"` : ''}`; };
+const pic = i => i ? `<img ${addr(i)} alt="${e(i.name)}" loading="lazy" decoding="async">` : '';
+let filling = false, wait = 2000, again;
+const fillPics = async () => {
+  if (filling) return; filling = true; clearTimeout(again);
+  try {
+    for (let l; (l = [...document.querySelectorAll('img[data-link]:not([src])')]).length;) {
+      await B.links(l.map(x => x.dataset.link));
+      for (const x of l) { const u = B.linkNow(x.dataset.link); if (u) x.src = u; else delete x.dataset.link; }   // no link: the file is gone, so stop asking
+    }
+    wait = 2000;
+  } catch { if (me()) { again = setTimeout(fillPics, wait); wait = Math.min(wait * 2, 6e4); } }
+  filling = false;
+};
+new MutationObserver(() => { if (document.querySelector('img[data-link]:not([src])')) fillPics(); }).observe(document.body, { childList: true, subtree: true });
+// a kept link that stopped working is replaced once
+document.addEventListener('error', async x => { const t = x.target; if (t.tagName !== 'IMG' || !t.dataset.link || t.dataset.again) return; t.dataset.again = '1'; try { await B.links([t.dataset.link], true); t.src = B.linkNow(t.dataset.link); } catch {} }, true);
 const tile = (i, style = '') => `<button data-act="open" data-id="${e(i.id)}" style="${style}" title="${e(i.name)}">${pic(i)}</button>`;
 const shapeOf = i => Math.min(3, Math.max(.55, i.w / i.h || 1));
 const findItems = () => { const q = S.q.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean); let l = ITEMS.filter(i => q.length ? q.every(w => i.words.some(x => x.startsWith(w))) : S.group === 'Everything' || i.group === S.group); if (S.order === 'colour') l = [...l].sort((a, b) => (a.hue < 0) - (b.hue < 0) || a.hue - b.hue || a.lum - b.lum); return l; };
@@ -96,16 +114,18 @@ const featured = () => { const l = [...S.feat].map(k => byKey.get(k)).filter(Boo
 const paintPicks = () => { $('#picks')?.remove(); if (S.picks.size && here()[0] === 'drawings') app.insertAdjacentHTML('beforeend', `<div class="picks" id="picks"><strong>${n(S.picks.size, 'drawing')} picked</strong><button class="btn" data-act="savepicks">Save</button><button class="btn full" data-act="dlpicks">Download</button><button class="btn" data-act="clear">Clear</button></div>`); };
 const look = id => {
   const i = byKey.get(id); if (!i) return toast('That drawing isn’t in the library any more.'); const like = ITEMS.filter(x => x.cat === i.cat && x.group === i.group && x.id !== id).slice(0, 4), by = i.by ? U(i.by) : null;
-  dlg.innerHTML = `<div class="look"><img src="${e(i.file || i.thumb)}" alt="${e(i.name)}"></div><button class="btn shut" data-act="shut">Close</button><div class="info"><div><h2>${e(i.name)}</h2><p class="small" style="margin-top:8px">${e(i.cat)}${by ? `, shared by ${nameLink(by)}` : `, ${e(i.group.toLowerCase())}`}</p></div><div class="btns"><button class="btn full" data-act="dl" data-id="${e(id)}">Download SVG</button><button class="btn" data-act="copysvg" data-id="${e(id)}">Copy</button><button class="btn" data-act="save" data-id="${e(id)}">${S.saved.has(id) ? 'Saved' : 'Save'}</button><button class="btn" data-act="pick" data-id="${e(id)}">${S.picks.has(id) ? 'Unpick' : 'Pick'}</button></div><div class="links">${isMod() ? `<button data-act="feature" data-id="${e(id)}">${S.feat.has(id) ? 'Stop featuring' : 'Feature on Home'}</button>` : ''}<button data-act="report" data-id="asset" data-target="${e(id)}" data-label="${e(i.name)}">Report this drawing</button></div>${like.length ? `<div><h3 style="margin-bottom:12px">More like this</h3><div class="like">${like.map(x => tile(x)).join('')}</div></div>` : ''}</div>`;
+  dlg.innerHTML = `<div class="look"><img ${addr(i, 'file')} alt="${e(i.name)}"></div><button class="btn shut" data-act="shut">Close</button><div class="info"><div><h2>${e(i.name)}</h2><p class="small" style="margin-top:8px">${e(i.cat)}${by ? `, shared by ${nameLink(by)}` : `, ${e(i.group.toLowerCase())}`}</p></div><div class="btns"><button class="btn full" data-act="dl" data-id="${e(id)}">Download SVG</button><button class="btn" data-act="copysvg" data-id="${e(id)}">Copy</button><button class="btn" data-act="save" data-id="${e(id)}">${S.saved.has(id) ? 'Saved' : 'Save'}</button><button class="btn" data-act="pick" data-id="${e(id)}">${S.picks.has(id) ? 'Unpick' : 'Pick'}</button></div><div class="links">${isMod() ? `<button data-act="feature" data-id="${e(id)}">${S.feat.has(id) ? 'Stop featuring' : 'Feature on Home'}</button>` : ''}<button data-act="report" data-id="asset" data-target="${e(id)}" data-label="${e(i.name)}">Report this drawing</button></div>${like.length ? `<div><h3 style="margin-bottom:12px">More like this</h3><div class="like">${like.map(x => tile(x)).join('')}</div></div>` : ''}</div>`;
   if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0;
 };
 const saveFile = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
 const script = u => new Promise((ok, no) => { const s = document.createElement('script'); s.src = u; s.onload = ok; s.onerror = () => no(new Error('Something didn’t load. Check your connection and try again.')); document.head.append(s); });
-const grab = async i => { let r = await fetch(i.file).catch(() => null); if (!r?.ok) { await loadLibrary(); i = byKey.get(i.id) || i; r = await fetch(i.file).catch(() => null); } if (!r?.ok) throw new Error(`“${i.name}” didn’t download. Try again.`); return r.blob(); };
+const grab = async i => {
+  const go = async again => { if (i.kept) await B.links([i.file], again); else if (again) { await get('assets'); i = byKey.get(i.id) || i; } return fetch(i.kept ? B.linkNow(i.file) : i.file); };
+  let r = await go(false).catch(() => null); if (!r?.ok) r = await go(true).catch(() => null); if (!r?.ok) throw new Error(`“${i.name}” didn’t download. Try again.`); return r.blob(); };
 const download = async ids => {
   const l = ids.map(k => byKey.get(k)).filter(Boolean); if (!l.length) return; const nameOf = i => i.saveAs || i.file.replace(/^assets\//, '');
   if (l.length === 1) saveFile(await grab(l[0]), nameOf(l[0]).split('/').pop());
-  else { toast('Packing your drawings.'); if (!window.JSZip) await script('vendor/jszip.min.js'); const zip = new JSZip(), q = [...l]; await Promise.all(Array.from({ length: 6 }, async () => { while (q.length) { const i = q.shift(); zip.file(nameOf(i), await grab(i)); } })); saveFile(await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }), 'csdv-drawings.zip'); }
+  else { toast('Packing your drawings.'); if (!window.JSZip) await script('vendor/jszip.min.js'); const zip = new JSZip(), q = [...l], kept = l.filter(i => i.kept).map(i => i.file); if (kept.length) await B.links(kept).catch(() => {}); await Promise.all(Array.from({ length: 6 }, async () => { while (q.length) { const i = q.shift(); zip.file(nameOf(i), await grab(i)); } })); saveFile(await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }), 'csdv-drawings.zip'); }
   B.logDownload(l.map(i => i.id)).catch(() => {}); toast(`${n(l.length, 'drawing')} downloaded.`);
 };
 
@@ -150,7 +170,7 @@ const calendar = v => { const s = t => new Date(t).toISOString().replace(/[-:]|\
 
 /* ---------- pages for members ---------- */
 const talk = t => { const u = U(t.author); return `<a class="talk" href="#talk/${e(t.id)}">${face(u)}<div><h3>${e(t.title)}</h3><p class="small">${t.pinned ? 'Pinned. ' : ''}${e(KIND[t.topic] || t.topic)} from ${e(first(u))}, ${ago(t.created)}</p></div><b>${t.replies}<span>${t.replies === 1 ? 'reply' : 'replies'}</span></b></a>`; };
-const person = u => `<a class="person ${cls[u.bg]}" href="#person/${e(u.id)}"><h3>${e(u.name).replace(' ', '<br>')}</h3><p class="small">${e(about(u))}<br>${e(cityOf(u) || u.college)}</p>${portrait(u, true)}</a>`;
+const person = u => `<a class="person ${cls[u.bg]}" href="#person/${e(u.id)}"><h3>${e(u.name).replace(' ', '<br>')}</h3><p class="small">${e(about(u))}<br>${e(u.college)}</p>${portrait(u, true)}</a>`;
 const im = (p, x, h, r) => `<image href="people/${p}.webp" x="${x}" y="${60.05 - h}" height="${h}" width="${h * r}"/>`;
 const links = (kind, label, by, target, extra = '') => { const mine = by === me().id, k = `${kind}:${target}`; return `<div class="links">${extra}${mine || kind === 'post' ? '' : `<button data-act="report" data-id="${kind}" data-target="${e(target)}" data-label="${e(label)}">Report</button>`}${mine || isMod() ? `<button data-act="erase" data-id="${e(k)}">${S.del === k ? 'Press again to delete' : 'Delete'}</button>` : ''}</div>`; };
 const reply = (p, extra, tools) => { const u = U(p.author); return `<article class="reply">${face(u)}<div><p class="small">${nameLink(u)}${extra}, ${ago(p.created)}</p><p class="t">${e(p.body)}</p>${tools}</div></article>`; };

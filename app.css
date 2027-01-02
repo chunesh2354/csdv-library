@@ -150,5 +150,13 @@ dialog{width:100vw;height:auto;max-height:92dvh;margin:auto 0 0}.look{height:38d
 .toast{pointer-events:none}
 
 /* the logo on the sign-in screens; joining shows it as steps instead */
+img[data-link]:not([src]){visibility:hidden}
 .gate .mark{position:absolute;top:clamp(18px,3vw,40px);left:clamp(24px,3vw,40px)}.gate .mark svg{height:clamp(28px,3.4vw,52px);width:auto;fill:currentColor}
 @media(max-width:640px){.gate .pic:has(.mark) .arch{height:216px}}
+
+/* member cards: a long college name makes the card taller instead of running under the drawing */
+.person{display:flex;flex-direction:column;align-self:stretch;justify-self:stretch;overflow:clip;container-type:inline-size}.person p{margin-bottom:12px;overflow-wrap:anywhere}
+.people .person img,.strip .person img{position:static;flex:none;align-self:flex-end;margin:auto -8px -22px 0;height:90cqw;max-width:100%}.strip .person img{height:80cqw}
+.people .person img[src$=".svg"],.strip .person img[src$=".svg"]{height:110px;width:110px;margin:auto 12px -2px 0}
+@media(max-width:1000px){.strip .person img:not([src$=".svg"]){height:68cqw}}
+@media(max-width:760px){.people .person img:not([src$=".svg"]),.strip .person img:not([src$=".svg"]){margin-bottom:-14px}}
